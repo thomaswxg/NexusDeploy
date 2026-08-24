@@ -1,0 +1,28 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# Database
+*.db
+
+# Logs
+logs/
+*.log
+
+# Uploaded software packages
+uploads/
+
+# Executable installers
+*.exe
+*.msi
+
+# Build files
+build/
+dist/
+
+# Environment
+.env
+
+# VS Code
+.vscode/
