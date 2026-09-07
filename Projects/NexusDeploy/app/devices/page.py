@@ -9,12 +9,18 @@ from PySide6.QtWidgets import (
 )
 
 
+from app.devices.checker import check_device
+
+
 from app.devices.service import (
     add_device,
     get_devices,
     delete_device,
-    update_device
+    update_device,
+    update_device_status
 )
+
+
 
 
 
@@ -44,6 +50,8 @@ class DevicePage(QWidget):
 
 
 
+
+
     def create_ui(self):
 
 
@@ -51,7 +59,6 @@ class DevicePage(QWidget):
 
 
         self.device_list = QListWidget()
-
 
 
         self.hostname_input = QLineEdit()
@@ -105,12 +112,9 @@ class DevicePage(QWidget):
 
 
 
-        # 添加设备按钮
-
         add_btn = QPushButton(
             "添加设备"
         )
-
 
         add_btn.clicked.connect(
             self.add_device
@@ -118,12 +122,9 @@ class DevicePage(QWidget):
 
 
 
-        # 保存修改按钮
-
         update_btn = QPushButton(
             "保存修改"
         )
-
 
         update_btn.clicked.connect(
             self.update_device
@@ -131,12 +132,9 @@ class DevicePage(QWidget):
 
 
 
-        # 删除设备按钮
-
         delete_btn = QPushButton(
             "删除设备"
         )
-
 
         delete_btn.clicked.connect(
             self.delete_device
@@ -144,29 +142,32 @@ class DevicePage(QWidget):
 
 
 
+        check_btn = QPushButton(
+            "测试连接"
+        )
+
+        check_btn.clicked.connect(
+            self.check_device_connection
+        )
+
+
+
         button_layout = QHBoxLayout()
 
 
-        button_layout.addWidget(
-            add_btn
-        )
+        button_layout.addWidget(add_btn)
 
+        button_layout.addWidget(update_btn)
 
-        button_layout.addWidget(
-            update_btn
-        )
+        button_layout.addWidget(delete_btn)
 
-
-        button_layout.addWidget(
-            delete_btn
-        )
+        button_layout.addWidget(check_btn)
 
 
 
         layout.addRow(
             button_layout
         )
-
 
 
         layout.addRow(
@@ -179,57 +180,59 @@ class DevicePage(QWidget):
         self.load_devices()
 
 
-
         self.device_list.itemClicked.connect(
             self.select_device
         )
 
 
-
         self.setLayout(
             layout
         )
-
-
-
-    # 添加设备
-
     def add_device(self):
 
 
         data = {
 
-
             "hostname":
-            self.hostname_input.text(),
-
+                self.hostname_input.text(),
 
             "ip_address":
-            self.ip_input.text(),
-
+                self.ip_input.text(),
 
             "username":
-            self.username_input.text(),
-
+                self.username_input.text(),
 
             "password":
-            self.password_input.text(),
-
+                self.password_input.text(),
 
             "drive":
-            self.drive_input.text(),
-
+                self.drive_input.text(),
 
             "remark":
-            self.remark_input.text()
+                self.remark_input.text()
 
         }
 
 
 
-        add_device(
-            data
-        )
+        result = add_device(data)
+
+
+
+        if result is None:
+
+
+            QMessageBox.warning(
+
+                self,
+
+                "失败",
+
+                "设备添加失败，IP地址可能已经存在"
+
+            )
+
+            return
 
 
 
@@ -244,12 +247,13 @@ class DevicePage(QWidget):
         )
 
 
-
         self.load_devices()
 
 
 
-    # 加载设备列表
+
+
+
 
     def load_devices(self):
 
@@ -264,17 +268,52 @@ class DevicePage(QWidget):
         for d in devices:
 
 
+            status = d.status or "unknown"
+
+
+
+            if status == "online":
+
+                icon = "🟢"
+
+                text = "在线"
+
+
+
+            elif status == "offline":
+
+                icon = "🔴"
+
+                text = "离线"
+
+
+
+            else:
+
+                icon = "⚪"
+
+                text = "未知"
+
+
+
+
             self.device_list.addItem(
 
-                f"{d.hostname}  {d.ip_address}"
+                f"{icon} {d.hostname}  {d.ip_address}  [{text}]"
 
             )
 
 
 
-    # 点击设备回填
 
-    def select_device(self, item):
+
+
+
+
+    def select_device(
+            self,
+            item
+    ):
 
 
         devices = get_devices()
@@ -284,7 +323,36 @@ class DevicePage(QWidget):
         for d in devices:
 
 
-            text = f"{d.hostname}  {d.ip_address}"
+            if d.status == "online":
+
+                icon = "🟢"
+
+                status_text = "在线"
+
+
+            elif d.status == "offline":
+
+                icon = "🔴"
+
+                status_text = "离线"
+
+
+            else:
+
+                icon = "⚪"
+
+                status_text = "未知"
+
+
+
+            text = (
+
+                f"{icon} "
+                f"{d.hostname}  "
+                f"{d.ip_address}  "
+                f"[{status_text}]"
+
+            )
 
 
 
@@ -296,12 +364,12 @@ class DevicePage(QWidget):
 
 
                 self.hostname_input.setText(
-                    d.hostname
+                    d.hostname or ""
                 )
 
 
                 self.ip_input.setText(
-                    d.ip_address
+                    d.ip_address or ""
                 )
 
 
@@ -329,7 +397,11 @@ class DevicePage(QWidget):
 
 
 
-    # 删除设备
+
+
+
+
+
 
     def delete_device(self):
 
@@ -351,8 +423,8 @@ class DevicePage(QWidget):
 
             )
 
-
             return
+
 
 
 
@@ -363,11 +435,7 @@ class DevicePage(QWidget):
         for d in devices:
 
 
-            text = f"{d.hostname}  {d.ip_address}"
-
-
-
-            if text == item.text():
+            if d.ip_address in item.text():
 
 
                 delete_device(
@@ -376,8 +444,9 @@ class DevicePage(QWidget):
 
                 )
 
-
                 break
+
+
 
 
 
@@ -396,7 +465,11 @@ class DevicePage(QWidget):
 
 
 
-    # 保存修改
+
+
+
+
+
 
     def update_device(self):
 
@@ -414,8 +487,8 @@ class DevicePage(QWidget):
 
             )
 
-
             return
+
 
 
 
@@ -423,39 +496,59 @@ class DevicePage(QWidget):
 
 
             "hostname":
-            self.hostname_input.text(),
+                self.hostname_input.text(),
 
 
             "ip_address":
-            self.ip_input.text(),
+                self.ip_input.text(),
 
 
             "username":
-            self.username_input.text(),
+                self.username_input.text(),
 
 
             "password":
-            self.password_input.text(),
+                self.password_input.text(),
 
 
             "drive":
-            self.drive_input.text(),
+                self.drive_input.text(),
 
 
             "remark":
-            self.remark_input.text()
+                self.remark_input.text()
 
         }
 
 
 
-        update_device(
+
+
+        result = update_device(
 
             self.current_device_id,
 
             data
 
         )
+
+
+
+        if result is False:
+
+
+            QMessageBox.warning(
+
+                self,
+
+                "失败",
+
+                "修改失败，IP地址可能重复"
+
+            )
+
+            return
+
 
 
 
@@ -470,5 +563,193 @@ class DevicePage(QWidget):
         )
 
 
-
         self.load_devices()
+
+
+
+
+
+
+
+
+
+
+
+    def check_device_connection(self):
+
+
+        """
+        测试设备连接
+        """
+
+
+
+        if self.current_device_id is None:
+
+
+            QMessageBox.warning(
+
+                self,
+
+                "提示",
+
+                "请选择设备"
+
+            )
+
+            return
+
+
+
+
+        ip = self.ip_input.text()
+
+
+        username = self.username_input.text()
+
+
+        password = self.password_input.text()
+
+
+
+
+
+        try:
+
+
+
+            result = check_device(
+
+                ip,
+
+                username,
+
+                password
+
+            )
+
+
+
+
+            ping = result.get(
+                "ping",
+                {}
+            )
+
+
+            smb = result.get(
+                "smb",
+                {}
+            )
+
+
+            psexec = result.get(
+                "psexec",
+                {}
+            )
+
+
+
+
+            message = f"""
+
+IP地址:
+{ip}
+
+
+Ping:
+{"成功" if ping.get("success") else "失败"}
+
+
+SMB:
+{"成功" if smb.get("success") else "失败"}
+
+
+PsExec:
+{"成功" if psexec.get("success") else "失败"}
+
+
+主机名:
+{psexec.get("hostname","")}
+
+
+状态:
+{result.get("message","")}
+
+"""
+
+
+
+
+            if result.get("success"):
+
+
+
+                update_device_status(
+
+                    self.current_device_id,
+
+                    "online"
+
+                )
+
+
+
+                QMessageBox.information(
+
+                    self,
+
+                    "设备连接成功",
+
+                    message
+
+                )
+
+
+
+
+            else:
+
+
+
+                update_device_status(
+
+                    self.current_device_id,
+
+                    "offline"
+
+                )
+
+
+
+                QMessageBox.warning(
+
+                    self,
+
+                    "设备连接失败",
+
+                    message
+
+                )
+
+
+
+
+            self.load_devices()
+
+
+
+
+        except Exception as e:
+
+
+
+            QMessageBox.critical(
+
+                self,
+
+                "检测异常",
+
+                str(e)
+
+            )

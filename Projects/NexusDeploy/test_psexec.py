@@ -13,3 +13,7 @@ result = client.execute(
 
 
 print(result)
+print("执行结果:", success)
+
+print("详细结果:")
+print(result)

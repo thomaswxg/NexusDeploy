@@ -1,107 +1,62 @@
 from sqlalchemy import Column
 from sqlalchemy import Integer
 from sqlalchemy import String
+from sqlalchemy import Text
 from sqlalchemy import DateTime
 
 from datetime import datetime
 
 from app.database.db import Base
-from sqlalchemy import Text
 
 
 class DeploymentTask(Base):
 
-
     __tablename__ = "deployment_tasks"
 
 
-
     id = Column(
-
         Integer,
-
-        primary_key=True,
-
-        index=True
-
+        primary_key=True
     )
 
-
-
-    # 软件包ID
-
-    package_id = Column(
-
-        Integer,
-
-        nullable=False
-
-    )
-
-
-
-    # 目标设备ID
 
     device_id = Column(
-
-        Integer,
-
-        nullable=False
-
+        Integer
     )
 
 
-
-    # 当前状态
-
-    # pending
-    # uploading
-    # installing
-    # success
-    # failed
-
-    status = Column(
-
-        String(50),
-
-        default="pending"
-
+    package_id = Column(
+        Integer
     )
 
-
-
-    # 目标文件路径
-
-    # 示例:
-    # C:\Temp\1.exe
-    # D:\Install\1.exe
 
     target_path = Column(
-
-        String(500)
-
+        String(500),
+        default=""
     )
 
 
+    status = Column(
+        String,
+        default="pending"
+    )
 
-    # 执行结果信息
+
+    progress = Column(
+        Integer,
+        default=0
+    )
+
+
+    current_step = Column(
+        String(200),
+        default=""
+    )
+
 
     message = Column(
-
-        String(1000)
-
-    )
-
-
-
-    # 创建时间
-
-    created_time = Column(
-
-        DateTime,
-
-        default=datetime.now
-
+        Text,
+        default=""
     )
 
 
@@ -113,19 +68,17 @@ class DeploymentLog(Base):
 
     id = Column(
         Integer,
-        primary_key=True,
-        index=True
+        primary_key=True
     )
 
 
     task_id = Column(
-        Integer,
-        nullable=False
+        Integer
     )
 
 
     level = Column(
-        String(20),
+        String,
         default="INFO"
     )
 

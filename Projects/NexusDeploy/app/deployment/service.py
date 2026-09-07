@@ -4,6 +4,7 @@ from app.deployment.model import DeploymentTask
 
 
 
+
 def create_task(data):
 
     db = SessionLocal()
@@ -199,6 +200,48 @@ def delete_task(task_id):
 
 
         return True
+
+
+    finally:
+
+        db.close()
+
+def update_task_progress(
+        task_id,
+        progress,
+        step
+):
+
+
+    db = SessionLocal()
+
+    try:
+
+
+        task = (
+            db.query(DeploymentTask)
+            .filter(
+                DeploymentTask.id == task_id
+            )
+            .first()
+        )
+
+
+        if task:
+
+
+            task.progress = progress
+
+            task.current_step = step
+
+
+            db.commit()
+
+
+            return True
+
+
+        return False
 
 
     finally:

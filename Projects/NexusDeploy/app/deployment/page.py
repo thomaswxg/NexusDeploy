@@ -7,13 +7,14 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QLineEdit,
     QFormLayout,
-    QMessageBox
+    QMessageBox,
+    QTextEdit,
+    QProgressBar
 )
 
 from PySide6.QtCore import (
     Qt,
-    QThread,
-    Signal
+    QTimer
 )
 
 
@@ -25,6 +26,9 @@ from app.deployment.service import (
     create_task,
     get_tasks
 )
+
+
+from app.deployment.logger import get_logs
 
 from app.deployment.manager import DeploymentManager
 
@@ -39,7 +43,18 @@ class DeploymentPage(QWidget):
         self.manager = DeploymentManager(
              max_workers=20
         )
+        self.manager.task_update.connect(
+        self.update_task_ui
+        )
+        self.timer = QTimer()
 
+        self.timer.timeout.connect(
+            self.refresh_tasks
+        )
+
+        self.timer.start(
+            3000
+        )
         self.setWindowTitle(
             "部署任务管理"
         )
@@ -125,7 +140,19 @@ class DeploymentPage(QWidget):
             "创建部署任务"
 
         )
+        start_btn = QPushButton(
+            "开始部署"
+        )
 
+
+        start_btn.clicked.connect(
+         self.start_deploy
+        )
+
+
+        layout.addRow(
+            start_btn
+        )
 
         create_btn.clicked.connect(
 
@@ -145,6 +172,37 @@ class DeploymentPage(QWidget):
         # 任务列表
 
         self.task_list = QListWidget()
+        # 任务日志显示
+
+        self.log_view = QTextEdit()
+
+        self.log_view.setReadOnly(
+            True
+        )
+        # 任务进度条
+
+        self.progress_bar = QProgressBar()
+
+        self.progress_bar.setValue(0)
+
+
+        layout.addRow(
+            "执行进度",
+            self.progress_bar
+        )
+        self.status_label = QLabel(
+    "等待执行"
+)
+
+
+        layout.addRow(
+            "当前状态",
+            self.status_label
+        )
+        layout.addRow(
+            "任务日志",
+            self.log_view
+        )
         refresh_btn = QPushButton(
             "刷新任务状态"
         )
@@ -172,7 +230,9 @@ class DeploymentPage(QWidget):
         self.load_devices()
 
         self.load_tasks()
-
+        self.task_list.itemClicked.connect(
+        self.show_task_detail
+        )
 
 
         self.setLayout(
@@ -320,9 +380,7 @@ class DeploymentPage(QWidget):
 
 
 
-        self.manager.submit_tasks(
-             task_ids
-            )
+        self.pending_task_ids = task_ids
 
                
         QMessageBox.information(
@@ -347,7 +405,11 @@ class DeploymentPage(QWidget):
     def load_tasks(self):
 
 
+        self.task_list.clear()
+
+
         tasks = get_tasks()
+
 
 
         for t in tasks:
@@ -355,27 +417,294 @@ class DeploymentPage(QWidget):
 
             self.task_list.addItem(
 
-                f"任务{t.id}  软件:{t.package_id} 设备:{t.device_id} 状态:{t.status}"
+                f"任务{t.id} "
+                f"软件:{t.package_id} "
+                f"设备:{t.device_id} "
+                f"状态:{t.status}"
 
             )
     def refresh_tasks(self):
 
+
+        current = self.task_list.currentItem()
+
+
+
         self.task_list.clear()
 
+
         self.load_tasks()
-        
+
+    def show_task_log(self,item):
+
+
+        text = item.text()
+
+
+        try:
+
+            task_id = int(
+                text.split()[0]
+                .replace("任务","")
+            )
+
+
+        except Exception:
+
+
+            return
+
+
+
+        logs = get_logs(
+            task_id
+        )
+
+
+
+        self.log_view.clear()
+
+
+
+        for log in logs:
+
+
+            self.log_view.append(
+
+                f"{log.level}  {log.message}"
+
+            )     
     def deploy_finished(
         self,
         task_id,
         result
     ):
-
+    
 
         print(
         "任务完成:",
         task_id,
         result
     )
+
+
+        self.refresh_tasks()
+
+    def start_deploy(self):
+
+
+        tasks = get_tasks()
+
+
+        task_ids = []
+
+
+        for t in tasks:
+
+
+            if t.status == "pending":
+
+                task_ids.append(
+                    t.id
+                )
+
+
+
+        if not task_ids:
+
+
+            QMessageBox.warning(
+
+                self,
+
+                "提示",
+
+                "没有待执行任务"
+
+            )
+
+            return
+
+
+
+        self.manager.submit_tasks(
+
+            task_ids
+
+        )
+
+
+
+        QMessageBox.information(
+
+            self,
+
+            "开始部署",
+
+            f"已启动 {len(task_ids)} 个任务"
+
+        )
+    def show_task_detail(self,item):
+
+
+        text = item.text()
+
+
+        try:
+
+            task_id = int(
+                text.split()[0]
+                .replace(
+                    "任务",
+                    ""
+                )
+            )
+
+        except:
+
+
+            return
+
+
+
+        from app.deployment.service import get_task
+
+
+
+        task = get_task(
+            task_id
+        )
+
+
+
+        if task is None:
+
+            return
+
+
+
+        #
+        # 状态
+        #
+
+        status = task.status
+
+
+
+        status_map = {
+
+
+            "pending":
+            (
+                "等待执行",
+                0
+            ),
+
+
+            "uploading":
+            (
+                "正在上传软件",
+                30
+            ),
+
+
+            "installing":
+            (
+                "正在远程安装",
+                70
+            ),
+
+
+            "success":
+            (
+                "部署成功",
+                100
+            ),
+
+
+            "failed":
+            (
+                "部署失败",
+                0
+            )
+
+        }
+
+
+
+        text, value = status_map.get(
+
+            status,
+
+            (
+                status,
+                0
+            )
+
+        )
+
+
+
+        self.status_label.setText(
+            text
+        )
+
+
+        self.progress_bar.setValue(
+            value
+        )
+
+
+
+        #
+        # 日志
+        #
+
+        logs = get_logs(
+            task_id
+        )
+
+
+
+        self.log_view.clear()
+
+
+
+        for log in logs:
+
+
+            self.log_view.append(
+
+                f"{log.level}  {log.message}"
+
+            )
+
+    def update_task_ui(
+            self,
+            task_id,
+            status,
+            progress,
+            message
+    ):
+
+
+        self.progress_bar.setValue(
+            progress
+        )
+
+
+        self.status_label.setText(
+
+            message
+
+        )
+
+
+        self.log_view.append(
+
+            f"{status.upper()} {message}"
+
+        )
 
 
         self.refresh_tasks()

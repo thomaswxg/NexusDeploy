@@ -6,11 +6,12 @@ import sys
 
 from PySide6.QtWidgets import QApplication
 
-from app.gui.main_window import NexusDeployWindow
+
 from app.devices import model
 Base.metadata.create_all(
     bind=engine
 )
+from app.gui.main_window import NexusDeployWindow
 
 def main():
 

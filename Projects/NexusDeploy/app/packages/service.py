@@ -2,6 +2,9 @@ from app.database.db import SessionLocal
 
 from app.packages.model import Package
 
+from app.packages.storage import save_package_file
+
+
 
 
 def add_package(data):
@@ -12,20 +15,28 @@ def add_package(data):
 
         package = Package(
 
-            name=data["name"],
+            name=data["file_name"],
 
-            version=data.get("version"),
+           
+            file_name=data["file_name"],
 
-            file_name=data.get("file_name"),
+            saved_name=data.get(
+                "saved_name"
+            ),
 
-            file_path=data.get("file_path"),
 
-            file_size=data.get("file_size"),
+            file_path=data["file_path"],
+
+            install_type=data.get(
+                            "install_type",
+                            "GUI"
+                        ),
 
             install_command=data.get(
-                "install_command"
+                "install_command",
+                ""
             )
-
+            
         )
 
 
@@ -53,7 +64,7 @@ def get_packages():
 
     try:
 
-        packages = (
+        return (
 
             db.query(Package)
 
@@ -66,12 +77,10 @@ def get_packages():
         )
 
 
-        return packages
-
-
     finally:
 
         db.close()
+
 
 
 
@@ -83,7 +92,7 @@ def get_package(package_id):
 
     try:
 
-        package = (
+        return (
 
             db.query(Package)
 
@@ -96,12 +105,10 @@ def get_package(package_id):
         )
 
 
-        return package
-
-
     finally:
 
         db.close()
+
 
 
 
@@ -112,6 +119,7 @@ def delete_package(package_id):
     db = SessionLocal()
 
     try:
+
 
         package = (
 
@@ -138,6 +146,7 @@ def delete_package(package_id):
 
 
         return True
+
 
 
     finally:

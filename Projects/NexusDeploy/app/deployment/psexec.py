@@ -1,10 +1,25 @@
 import subprocess
 import os
+
 from pathlib import Path
 
 
+
+# ==========================
 # PsExec路径
-PSEXEC_PATH = r"tools\PsExec64.exe"
+# ==========================
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+
+
+PSEXEC_PATH = os.path.join(
+    BASE_DIR,
+    "tools",
+    "PsExec64.exe"
+)
+
+
+
 
 
 def execute_remote_command(
@@ -15,57 +30,36 @@ def execute_remote_command(
         interactive=False,
         wait=True
 ):
+
     """
     远程执行Windows命令
-
-    参数:
-        ip:
-            目标IP
-
-        username:
-            管理员账号
-
-        password:
-            密码
-
-        command:
-            执行命令
-
-        interactive:
-            是否显示目标桌面窗口
-
-        wait:
-            是否等待执行完成
-
-
-    返回:
-        {
-            success: bool,
-            message: str,
-            output: str
-        }
     """
 
 
     try:
 
+
         cmd = [
+
             PSEXEC_PATH,
+
             rf"\\{ip}",
+
             "-u",
             username,
+
             "-p",
             password,
-            "-accepteula"
+
+            "-accepteula",
+
+            "-h"
+
         ]
 
 
-        # 管理员权限
-        cmd.append("-h")
-
-
-        # GUI交互模式
         if interactive:
+
             cmd.extend(
                 [
                     "-i",
@@ -74,19 +68,75 @@ def execute_remote_command(
             )
 
 
-        # 不等待程序结束
         if not wait:
+
             cmd.append("-d")
 
 
-        # 最后追加命令
-        cmd.extend(
-            [
-                "cmd",
-                "/c",
-                command
-            ]
+
+        #
+        # 判断是否需要cmd解释
+        #
+
+        # 以下命令必须交给 cmd.exe 解析
+
+        shell_keywords = [
+
+            "cmd ",
+            "cmd.exe",
+
+            "powershell",
+
+            "&&",
+            "||",
+            "cd ",
+            "if ",
+            "for ",
+            "echo ",
+            "dir ",
+            "tasklist",
+            "findstr",
+            "wmic",
+            "reg ",
+        ]
+
+
+        need_shell = any(
+
+            key in command.lower()
+
+            for key in shell_keywords
+
         )
+
+
+
+        if need_shell:
+
+            cmd.extend(
+                [
+                    "cmd.exe",
+                    "/c",
+                    command
+                ]
+            )
+
+        else:
+
+
+            command = command.strip()
+
+
+            if command.startswith('"') and command.endswith('"'):
+
+                command = command[1:-1]
+
+
+            cmd.append(command)
+
+
+      
+
 
 
         print("执行PsExec:")
@@ -94,62 +144,95 @@ def execute_remote_command(
 
 
         result = subprocess.run(
+
             cmd,
+
             capture_output=True,
+
             text=True,
-            timeout=120
+
+            timeout=120,
+
+            creationflags=subprocess.CREATE_NO_WINDOW
+
         )
 
 
         output = (
+
             result.stdout
+
             +
+
             result.stderr
+
         )
 
 
-        if result.returncode == 0 or "started on" in output:
+        print("================")
+        print(output)
+        print("================")
+
+
+
+        if (
+
+            result.returncode == 0
+
+            or
+
+            "started on" in output.lower()
+
+        ):
+
 
             return {
+
                 "success": True,
+
                 "message": "远程执行成功",
-                "output": output
-            }
 
-        else:
+                "output": output,
 
-            return {
-                "success": False,
-                "message": "远程执行失败",
-                "output": output
+                "exit_code":0
+
             }
 
 
-    except subprocess.TimeoutExpired:
 
         return {
-                "success": False,
-                "message": "执行超时",
-                "output": ""
-            }
+
+            "success":False,
+
+            "message":"远程执行失败",
+
+            "output":output,
+
+            "exit_code":result.returncode
+
+        }
+
 
 
     except Exception as e:
 
+
         return {
-            "success": False,
-            "message": str(e),
-            "output": ""
+
+             "success":False,
+
+            "exit_code":-1,
+
+            "message":str(e),
+
+            "output":""
+
         }
 
 
 
 
-import subprocess
-from pathlib import Path
 
-
-PSEXEC = r"tools\PsExec64.exe"
 
 
 def start_remote_program(
@@ -159,98 +242,160 @@ def start_remote_program(
         program_path,
         install_command=""
 ):
+
     """
-    远程启动程序
+    启动GUI程序
+
+    注意：
+    不再经过cmd /c
+    直接执行exe
     """
-
-    if not Path(PSEXEC).exists():
-        return {
-            "success": False,
-            "message": "PsExec不存在"
-        }
-
-
-    # ==============================
-    # 关键修改：
-    # 设置程序工作目录
-    # ==============================
-
-    program = Path(program_path)
-
-    work_dir = program.parent
-
-    program_name = program.name
-
-
-    remote_command = (
-        f'cd /d "{work_dir}" && '
-        f'"{program_name}" {install_command}'
-    )
-
-
-    cmd = [
-    PSEXEC,
-    fr"\\{ip}",
-    "-u",
-    username,
-    "-p",
-    password,
-    "-accepteula",
-    "-h",
-    "-i",
-    "1",
-    "-d",
-
-    str(program_path)
-]
-
-    print("执行PsExec:")
-    print(" ".join(cmd))
 
 
     try:
 
+
+        program = str(program_path)
+
+
+
+        cmd = [
+
+            PSEXEC_PATH,
+
+            rf"\\{ip}",
+
+            "-u",
+
+            username,
+
+            "-p",
+
+            password,
+
+            "-accepteula",
+
+            "-h",
+
+            "-i",
+
+            "1",
+
+            "-d",
+
+            program
+
+        ]
+
+
+
+        print("执行PsExec:")
+
+        print(" ".join(cmd))
+
+
+
+        print("====== PsExec 参数明细 ======")
+
+
+        for i,item in enumerate(cmd):
+
+            print(
+                i,
+                repr(item)
+            )
+
+
+        print("==============================")
+
+
+
+
         result = subprocess.run(
+
             cmd,
+
             capture_output=True,
+
             text=True,
+
             timeout=60
+
         )
 
 
-        output = result.stdout + result.stderr
+
+        output = (
+
+            result.stdout
+
+            +
+
+            result.stderr
+
+        )
 
 
-        if "started" in output.lower():
+        print("================")
+
+        print(output)
+
+        print("================")
+
+
+
+
+        if (
+
+            "started on" in output.lower()
+
+            or
+
+            "started" in output.lower()
+
+        ):
+
 
             return {
-                "success": True,
-                "message": "远程程序启动成功",
-                "output": output
+
+                "success":True,
+
+                "message":"GUI程序启动成功",
+
+                "output":output
+
             }
 
 
-        return {
-            "success": False,
-            "message": "启动失败",
-            "output": output
-        }
 
-
-    except subprocess.TimeoutExpired:
 
         return {
-            "success": False,
-            "message": "PsExec超时"
+
+            "success":False,
+
+            "message":"GUI程序启动失败",
+
+            "output":output
+
         }
+
 
 
     except Exception as e:
 
+
         return {
-            "success": False,
-            "message": str(e)
+
+            "success":False,
+
+            "message":str(e),
+
+            "output":""
+
         }
+
+
+
 
 
 
@@ -260,15 +405,25 @@ def test_remote_connection(
         username,
         password
 ):
+
+
     """
     测试PsExec连接
     """
 
+
     return execute_remote_command(
+
         ip,
+
         username,
+
         password,
+
         "hostname",
+
         interactive=False,
+
         wait=True
+
     )

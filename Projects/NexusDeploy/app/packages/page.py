@@ -7,7 +7,8 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFileDialog,
     QMessageBox,
-    QHBoxLayout
+    QHBoxLayout,
+    QComboBox
 )
 
 
@@ -63,12 +64,36 @@ class PackagePage(QWidget):
 
         self.command_input = QLineEdit()
 
+        self.type_input = QComboBox()
 
+        self.type_input.addItems(
+            [
+                "GUI",
+                "SILENT",
+                "COMMAND"
+            ]
+        )
+
+        self.command_input.setPlaceholderText(
+            "安装参数，例如 /S /quiet /qn"
+        )
+
+        layout.addWidget(
+            QLabel("安装参数")
+        )
+
+        layout.addWidget(
+            self.command_input
+        )
+        
         self.file_label = QLabel(
             "未选择文件"
         )
 
-
+        layout.addRow(
+            "安装类型",
+            self.type_input
+        )
 
         layout.addRow(
             "软件名称",
@@ -218,6 +243,9 @@ class PackagePage(QWidget):
             "file_name":
             file_info["file_name"],
 
+            "saved_name":
+            file_info["saved_name"],
+
 
             "file_path":
             file_info["file_path"],
@@ -228,7 +256,10 @@ class PackagePage(QWidget):
 
 
             "install_command":
-            self.command_input.text()
+            self.command_input.text(),
+
+            "install_type":
+            self.type_input.currentText()
 
         }
 

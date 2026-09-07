@@ -32,7 +32,7 @@ try:
     package = (
         db.query(Package)
         .filter(
-            Package.id == 4
+            Package.id == 1
         )
         .first()
     )
@@ -50,7 +50,7 @@ try:
 
         package_id=package.id,
 
-        target_path="C:\\Temp\\test.exe",
+        target_path="C:\\Temp",
 
         status="pending"
 

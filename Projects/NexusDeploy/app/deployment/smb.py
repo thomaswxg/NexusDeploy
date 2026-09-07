@@ -15,6 +15,25 @@ def connect_share(
     """
 
 
+    # 清理旧连接
+
+    subprocess.run(
+
+        [
+            "net",
+            "use",
+            f"\\\\{ip}\\C$",
+            "/delete",
+            "/y"
+        ],
+
+        capture_output=True,
+        text=True
+
+    )
+
+
+
     command = [
 
         "net",
@@ -30,6 +49,7 @@ def connect_share(
     ]
 
 
+
     result = subprocess.run(
 
         command,
@@ -43,17 +63,15 @@ def connect_share(
 
     if result.returncode != 0:
 
-        return False, result.stderr
+        return False,result.stderr
 
 
-    return True, "连接成功"
-
+    return True,"连接成功"
 
 
 
 
 def disconnect_share(ip):
-
 
     subprocess.run(
 
@@ -64,7 +82,9 @@ def disconnect_share(ip):
 
             f"\\\\{ip}\\C$",
 
-            "/delete"
+            "/delete",
+
+            "/y"
 
         ],
 
@@ -87,10 +107,8 @@ def copy_file_to_share(
     """
     SMB复制文件
 
-    target_path 示例:
-
-    C:\\Temp\\test.exe
-
+    target_path:
+        C:\\Temp\\test.exe
     """
 
 
@@ -99,8 +117,6 @@ def copy_file_to_share(
         return False, "源文件不存在"
 
 
-
-    # 连接共享
 
     ok, msg = connect_share(
 
@@ -121,62 +137,42 @@ def copy_file_to_share(
 
     try:
 
-
-        # 转换目标路径
+        # C:\Temp\a.exe
+        # 转换:
+        # \\IP\C$\Temp\a.exe
 
         drive_path = target_path.replace(
-
             ":",
-
-            "$"
-
+            "$",
+            1
         )
-
-
-        # C:\Temp\a.exe
-
-        # 转换:
-
-        # \\IP\C$\Temp\a.exe
 
 
         target = (
-
             "\\\\"
-
-            + ip
-
-            + "\\"
-
-            + drive_path[0]
-
-            + drive_path[1:]
-
+            +
+            ip
+            +
+            "\\"
+            +
+            drive_path[0]
+            +
+            drive_path[1:]
         )
 
 
-
-        target_dir = os.path.dirname(
-
-            target
-
-        )
-
+        target_dir = os.path.dirname(target)
 
 
         if not os.path.exists(target_dir):
 
             os.makedirs(
-
                 target_dir,
-
                 exist_ok=True
-
             )
 
 
-
-        shutil.copy(
+        shutil.copy2(
 
             source_file,
 
