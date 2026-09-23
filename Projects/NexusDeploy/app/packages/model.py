@@ -50,7 +50,27 @@ class Package(Base):
         String,
         default=""
     )
+    # 安装策略
+    #
+    # auto:
+    # 自动判断
+    #
+    # silent:
+    # 静默安装
+    #
+    # gui:
+    # GUI安装
+    #
+    # manual:
+    # 人工安装
+    #
+    # script:
+    # 脚本安装
 
+    install_strategy = Column(
+        String,
+        default="auto"
+    )
 
     install_command = Column(
         Text,
@@ -98,7 +118,21 @@ class Package(Base):
         String,
         default="time"
     )
+    # 等待策略参数
+    #
+    # process:
+    # 等待进程退出
+    #
+    # manual:
+    # 人工确认
+    #
+    # time:
+    # 固定等待
 
+    wait_strategy = Column(
+        String,
+        default="manual"
+    )
 
     # 安装过程进程名称
     #
@@ -128,13 +162,26 @@ class Package(Base):
         String,
         default="file"
     )
+    # 验证策略
 
+    verify_strategy = Column(
+        String,
+        default="file"
+    )
 
     verify_command = Column(
         Text,
         default=""
     )
-
+      # 驱动验证
+    #
+    # 示例:
+    # worldcup_device.inf
+    # xxx.inf
+    verify_driver = Column(
+        String(500),
+        default=""
+    )
 
     log_file = Column(
         String(500),

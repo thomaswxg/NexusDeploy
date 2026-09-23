@@ -1,0 +1,222 @@
+def check_install_condition(
+    device,
+    package,
+    baseline=None,
+):
+    """
+    根据 verify_strategy 自动判断安装是否完成。
+
+    验证策略：
+        none
+        file
+        driver
+        process
+        command
+        multi
+        registry
+    """
+
+    strategy = resolve_install_strategy(
+        package
+    )
+
+    verify_type = strategy["verify"]
+
+    print(
+        "自动检测类型:",
+        verify_type,
+    )
+
+    # ========================================================
+    # none
+    # ========================================================
+
+    if verify_type == "none":
+
+        return (
+            False,
+            "未配置自动检测条件",
+        )
+
+    # ========================================================
+    # file
+    # ========================================================
+
+    if verify_type == "file":
+
+        return check_file_condition(
+            device,
+            package,
+            baseline,
+        )
+
+    # ========================================================
+    # driver
+    # ========================================================
+
+    if verify_type == "driver":
+
+        ok, message = verify_driver_install(
+            device,
+            package,
+            baseline,
+        )
+
+        if ok:
+
+            return (
+                True,
+                message,
+            )
+
+        return (
+            False,
+            message,
+        )
+
+    # ========================================================
+    # process
+    # ========================================================
+
+    if verify_type == "process":
+
+        if not package.verify_process:
+
+            return (
+                False,
+                "未配置验证进程",
+            )
+
+        process_name = (
+            package.verify_process
+        )
+
+        command = (
+            f'tasklist /FI '
+            f'"IMAGENAME eq {process_name}"'
+        )
+
+        result = execute_remote_command(
+            device.ip_address,
+            device.username,
+            device.password,
+            command,
+            wait=True,
+        )
+
+        if not result.get(
+            "transport_success",
+            False,
+        ):
+
+            return (
+                False,
+                "远程进程检测执行失败",
+            )
+
+        output = (
+            result.get(
+                "output",
+                "",
+            )
+            or ""
+        )
+
+        if process_name.lower() in output.lower():
+
+            return (
+                True,
+                "检测到目标进程",
+            )
+
+        return (
+            False,
+            "目标进程尚未出现",
+        )
+
+    # ========================================================
+    # command
+    # ========================================================
+
+    if verify_type == "command":
+
+        if not package.verify_command:
+
+            return (
+                False,
+                "未配置验证命令",
+            )
+
+        result = execute_remote_command(
+            device.ip_address,
+            device.username,
+            device.password,
+            package.verify_command,
+            wait=True,
+        )
+
+        if not result.get(
+            "transport_success",
+            False,
+        ):
+
+            return (
+                False,
+                "远程验证命令执行失败",
+            )
+
+        if result.get("exit_code") == 0:
+
+            return (
+                True,
+                "自定义验证命令执行成功",
+            )
+
+        return (
+            False,
+            "自定义验证命令尚未通过",
+        )
+
+    # ========================================================
+    # multi
+    # ========================================================
+
+    if verify_type == "multi":
+
+        ok, message = verify_install(
+            device,
+            package,
+            baseline=baseline,
+        )
+
+        if ok:
+
+            return (
+                True,
+                message,
+            )
+
+        return (
+            False,
+            message,
+        )
+
+    # ========================================================
+    # registry
+    # ========================================================
+
+    if verify_type == "registry":
+
+        return (
+            False,
+            "注册表验证暂未实现",
+        )
+
+    # ========================================================
+    # unknown
+    # ========================================================
+
+    return (
+        False,
+        f"未知验证类型:{verify_type}",
+    )
