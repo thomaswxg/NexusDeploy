@@ -2187,22 +2187,26 @@ def check_install_condition(
 
     if verify_type == "driver":
 
-        ok, message = verify_driver_install(
+        ok, message, driver_status = verify_driver_install(
             device,
             package,
             baseline,
         )
 
-        if ok:
+        print(
+            "驱动自动检测状态:",
+            driver_status,
+        )
 
+        if ok:
             return (
                 True,
-                message,
+                f"[{driver_status}] {message}",
             )
 
         return (
             False,
-            message,
+            f"[{driver_status}] {message}",
         )
 
     # ========================================================
@@ -2342,6 +2346,7 @@ def check_install_condition(
                     "file",
                     ok,
                     message,
+                    None,
                 )
             )
 
@@ -2362,7 +2367,7 @@ def check_install_condition(
                 package.verify_driver,
             )
 
-            ok, message = verify_driver_install(
+            ok, message, driver_status = verify_driver_install(
                 device,
                 package,
                 baseline,
@@ -2373,12 +2378,14 @@ def check_install_condition(
                     "driver",
                     ok,
                     message,
+                    driver_status,
                 )
             )
 
             print(
                 "multi 驱动验证结果:",
                 ok,
+                f"[{driver_status}]",
                 message,
             )
 
@@ -2452,6 +2459,7 @@ def check_install_condition(
                     "process",
                     ok,
                     message,
+                    None,
                 )
             )
 
@@ -2518,6 +2526,7 @@ def check_install_condition(
                     "command",
                     ok,
                     message,
+                    None,
                 )
             )
 
@@ -2539,18 +2548,19 @@ def check_install_condition(
             )
 
         # ====================================================
-        # 6. 汇总结�?        
+        # 6. 汇总结     
         # # ====================================================
 
         failed_results = []
 
-        for name, ok, message in results:
-
+        for name, ok, message,driver_status in results:
+           
             print(
                 "multi 验证结果:",
                 name,
                 ok,
                 message,
+                driver_status,
             )
 
             if not ok:
@@ -2570,9 +2580,9 @@ def check_install_condition(
 
             success_message = (
                 "多条件自动检测通过"
-                + "。".join(
+                + ";".join(
                     f"{name}: {message}"
-                    for name, ok, message in results
+                    for name, ok, message, driver_status in results
                 )
             )
 
@@ -2592,9 +2602,9 @@ def check_install_condition(
 
         failed_message = (
             "多条件自动检测未通过"
-            + "。".join(
-                f"{name}: {message}"
-                for name, message in failed_results
+            + ";".join(
+                f"{name}: {message} [{driver_status}]"
+                for name, message, driver_status in failed_results
             )
         )
 
@@ -2738,16 +2748,21 @@ def wait_install_complete(
     # 3. manual
     # ========================================================
     #
-    # manual 的含义：
+    # GUI / 人工安装：
     #
-    #   用户手工操作远程 GUI 安装向导
+    # 1. 远程安装向导由用户手动操作
+    # 2. NexusDeploy 后台持续检查安装条件
+    # 3. 安装器进程是否退出，只作为辅助信息
+    # 4. 真正的完成条件由 check_install_condition() 决定
     #
-    #   NexusDeploy 后台持续自动检查安装条件�?    #
-    #   一旦满足安装完成条件：
-    #
-    #       return True
-    #
-    #   然后�?execute_task() 继续进入最�?verify_install()
+    # 这样可以兼容：
+    #   - 安装器提前退出
+    #   - 安装器一直存在
+    #   - 安装文件已经存在
+    #   - 安装文件新出现
+    #   - 驱动安装
+    #   - 进程验证
+    #   - multi 多条件验证
     #
     # ========================================================
 
@@ -2755,13 +2770,10 @@ def wait_install_complete(
 
         wait_seconds = package.wait_time or 600
 
-        # ------------------------------------------------------------
-        # GUI 安装进入人工等待状态
-        # ------------------------------------------------------------
         update_task_progress(
             task_id,
             70,
-            "等待人工完成 GUI 安装"
+            "等待人工完成 GUI 安装，系统正在自动检测安装结果"
         )
 
         db = SessionLocal()
@@ -2779,36 +2791,21 @@ def wait_install_complete(
                 task.current_step = "等待人工完成 GUI 安装"
                 task.message = (
                     "远程安装程序已经启动，请在目标电脑完成安装向导。"
-                    "系统将在安装程序退出后自动检测安装结果。"
+                    "系统将持续自动检测安装结果。"
                 )
                 db.commit()
 
         finally:
             db.close()
 
-        # ------------------------------------------------------------
-        # 获取远程安装程序 PID
-        # ------------------------------------------------------------
-        remote_pid = get_remote_pid(task_id)
-
-        install_process_name = None
-
-        if package.install_process:
-            install_process_name = package.install_process.strip()
-
-            if install_process_name.lower().endswith(".exe"):
-                install_process_name = install_process_name[:-4]
-
         elapsed = 0
 
-        # ------------------------------------------------------------
-        # 人工安装等待循环
-        # ------------------------------------------------------------
         while elapsed < wait_seconds:
 
-            # ========================================================
-            # 1. 用户点击“停止当前任务”
-            # ========================================================
+            # ====================================================
+            # 1. 用户停止任务
+            # ====================================================
+
             if is_task_stop_requested(task_id):
 
                 print("========================================")
@@ -2818,9 +2815,58 @@ def wait_install_complete(
 
                 return False, "CANCELLED"
 
-            # ========================================================
-            # 2. 检查 PsExec 启动的安装程序 PID
-            # ========================================================
+            # ====================================================
+            # 2. 先检查真正的安装条件
+            #
+            # 注意：
+            # 这里不再要求安装器 PID 必须退出。
+            #
+            # 因为：
+            #   安装器仍然存在 ≠ 安装没有完成
+            #   安装器退出 ≠ 安装一定成功
+            #
+            # 真正的判断依据是 verify_strategy。
+            # ====================================================
+
+            success, message = check_install_condition(
+                device,
+                package,
+                baseline
+            )
+
+            print("========================================")
+            print("GUI人工安装自动检测")
+            print("task_id =", task_id)
+            print("success =", success)
+            print("message =", message)
+            print("========================================")
+
+            if success:
+
+                print("========================================")
+                print("GUI安装完成")
+                print("安装条件检测成功")
+                print("========================================")
+
+                update_task_progress(
+                    task_id,
+                    85,
+                    "自动检测到 GUI 安装完成"
+                )
+
+                return (
+                    True,
+                    "GUI安装完成，进入最终验证"
+                )
+
+            # ====================================================
+            # 3. 检查安装器 PID
+            #
+            # 这里只记录状态，不再阻塞安装结果检测。
+            # ====================================================
+
+            remote_pid = get_remote_pid(task_id)
+
             if remote_pid:
 
                 process_running = check_remote_pid(
@@ -2829,110 +2875,67 @@ def wait_install_complete(
                 )
 
                 print(
-                    "GUI安装程序 PID 运行状态:",
+                    "GUI安装器 PID 状态 =",
                     process_running,
                     "PID =",
                     remote_pid
                 )
 
-                if process_running:
+            # ====================================================
+            # 4. 检查配置的安装进程
+            #
+            # 同样只作为辅助状态。
+            # ====================================================
 
-                    update_task_progress(
-                        task_id,
-                        70,
-                        "等待人工完成 GUI 安装"
+            install_process_name = None
+
+            if package.install_process:
+
+                install_process_name = (
+                    package.install_process.strip()
+                )
+
+                if install_process_name.lower().endswith(".exe"):
+                    install_process_name = (
+                        install_process_name[:-4]
                     )
 
-                    time.sleep(AUTO_CHECK_INTERVAL)
-                    elapsed += AUTO_CHECK_INTERVAL
-                    continue
-
-                print("========================================")
-                print("GUI安装程序 PID 已退出")
-                print("remote_pid =", remote_pid)
-                print("========================================")
-
-            # ========================================================
-            # 3. 如果配置了 install_process，再检查一次
-            # ========================================================
             if install_process_name:
 
-                install_process_running = check_remote_process_name(
-                    device,
-                    install_process_name
+                install_process_running = (
+                    check_remote_process_name(
+                        device,
+                        install_process_name
+                    )
                 )
 
                 print(
-                    "配置的安装进程运行状态:",
+                    "配置安装进程状态 =",
                     install_process_running,
                     "process =",
                     install_process_name
                 )
 
-                if install_process_running:
+            # ====================================================
+            # 5. 尚未完成，继续等待
+            # ====================================================
 
-                    update_task_progress(
-                        task_id,
-                        70,
-                        "安装程序仍在运行，等待人工完成安装"
-                    )
-
-                    time.sleep(AUTO_CHECK_INTERVAL)
-                    elapsed += AUTO_CHECK_INTERVAL
-                    continue
-
-            # ========================================================
-            # 4. 安装程序已经退出
-            #
-            # 现在才开始判断安装结果
-            # ========================================================
-            print("========================================")
-            print("GUI安装程序已经退出")
-            print("开始检测安装结果")
-            print("task_id =", task_id)
-            print("========================================")
-
-            success, message = check_install_condition(
-                device,
-                package,
-                baseline
-            )
-
-            print(
-                "GUI安装结果检测:",
-                success,
-                message
-            )
-
-            if success:
-
-                print("========================================")
-                print("GUI安装完成，安装结果检测成功")
-                print("========================================")
-
-                return (
-                    True,
-                    "GUI安装完成，进入最终验证"
-                )
-
-            # ========================================================
-            # 5. 安装程序已经退出，但是检测条件暂时还没有出现
-            #
-            # 某些软件退出后还需要一点时间创建文件/驱动。
-            # 因此不能立即失败。
-            # ========================================================
             update_task_progress(
                 task_id,
                 70,
-                "安装程序已结束，正在等待安装结果生效"
+                "等待人工完成 GUI 安装，系统正在自动检测"
             )
 
-            time.sleep(AUTO_CHECK_INTERVAL)
+            time.sleep(
+                AUTO_CHECK_INTERVAL
+            )
+
             elapsed += AUTO_CHECK_INTERVAL
 
-        # ============================================================
+        # ========================================================
         # 6. 超时
-        # ============================================================
+        # ========================================================
+
         print("========================================")
         print("GUI人工安装等待超时")
         print("task_id =", task_id)
@@ -3604,7 +3607,8 @@ def verify_driver_install(
 
         return (
             False,
-            "未配置驱动INF 名称",
+            "未配置驱动INF名称",
+          
         )
 
     inf_name = (
@@ -3648,6 +3652,7 @@ def verify_driver_install(
         return (
             False,
             f"驱动包未安装: {inf_name}",
+            "NOT_FOUND",
         )
 
     # ============================================================
@@ -3666,7 +3671,8 @@ def verify_driver_install(
 
         return (
             True,
-            f"检测到驱动{inf_name}",
+            f"[INSTALLED]检测到驱动{inf_name}",
+            "INSTALLED",
         )
 
     # ============================================================
@@ -3698,7 +3704,8 @@ def verify_driver_install(
 
         return (
             True,
-            f"检测到新安装驱动{inf_name}",
+            f"[INSTALLED]检测到新安装驱动{inf_name}",
+            "INSTALLED",
         )
 
     # ============================================================
@@ -3764,9 +3771,11 @@ def verify_driver_install(
 
         return (
             True,
+            "[UPDATED] "
             "驱动状态发生变化，"
-            "检测到本次安装更新或重新安装驱�? "
+            "检测到本次安装更新或重新安装驱动" 
             + inf_name,
+            "UPDATED",
         )
 
     # ============================================================
@@ -3788,9 +3797,11 @@ def verify_driver_install(
 
     return (
         True,
+        "[ALREADY_PRESENT] "
         "目标驱动已经存在，"
         "安装后驱动状态正常"
         + inf_name,
+        "ALREADY_PRESENT",
     )
 
 def check_remote_process(
@@ -4036,6 +4047,7 @@ def verify_install(
                     "file",
                     ok,
                     message,
+                    None,
                 )
             )
 
@@ -4050,7 +4062,7 @@ def verify_install(
                 package.verify_driver,
             )
 
-            ok, message = verify_driver_install(
+            ok, message,driver_status = verify_driver_install(
                 device,
                 package,
                 baseline,
@@ -4061,6 +4073,7 @@ def verify_install(
                     "driver",
                     ok,
                     message,
+                    driver_status,
                 )
             )
 
@@ -4129,6 +4142,7 @@ def verify_install(
                     "process",
                     ok,
                     message,
+                    None,
                 )
             )
 
@@ -4181,6 +4195,7 @@ def verify_install(
                     "command",
                     ok,
                     message,
+                    None,
                 )
             )
 
@@ -4203,7 +4218,7 @@ def verify_install(
 
         success = []
 
-        for verify_name, ok, message in results:
+        for verify_name, ok, message, driver_status in results:
 
             print(
                 f"验证结果 [{verify_name}]:",
