@@ -1905,9 +1905,8 @@ def execute_post_install(
         str(result),
     )
 
-
 # ============================================================
-# 自动检测文件状态
+# 自动检测安装条件
 # ============================================================
 
 def check_file_condition(
@@ -1916,24 +1915,41 @@ def check_file_condition(
     baseline=None,
 ):
     """
-    自动检测验证文件�?
-    如果安装前文件不存在�?        安装后出�?= 成功
+    自动检测验证文件状态。
 
-    如果安装前文件存在：
-        文件大小变化 = 成功
-        或最后修改时间变化 = 成功
+    判断原则：
+
+    1. 验证文件不存在
+       -> 安装尚未完成
+
+    2. 验证文件存在，且没有安装前基线
+       -> 安装完成
+
+    3. 安装前文件不存在，安装后出现
+       -> 安装完成
+
+    4. 安装前文件存在：
+       - 文件大小变化
+       - 最后修改时间变化
+       -> 安装完成
+
+    5. 安装前文件已经存在，安装后完全没有变化
+       -> 不能仅凭“没有变化”判断安装失败。
+          如果最终验证策略就是检查该文件存在，
+          则目标状态已经满足，因此返回 True。
+
+    注意：
+    “本次部署是否产生变化”和“最终软件是否满足安装条件”
+    是两个不同概念。
     """
 
     if not package.verify_file:
-
         return (
             False,
             "未配置验证文件",
         )
 
-    verify_file = str(
-        package.verify_file
-    )
+    verify_file = str(package.verify_file)
 
     escaped_path = verify_file.replace(
         "'",
@@ -1964,7 +1980,7 @@ else {{
     )
 
     print(
-        "自动文件检测结果:",
+        "自动文件检测结果",
         result,
     )
 
@@ -1972,7 +1988,6 @@ else {{
         "transport_success",
         False,
     ):
-
         return (
             False,
             "远程文件检测执行失败",
@@ -2009,14 +2024,12 @@ else {{
         ):
 
             try:
-
                 current["size"] = int(
                     line.split(
                         ":",
                         1,
                     )[1]
                 )
-
             except Exception:
                 pass
 
@@ -2031,23 +2044,21 @@ else {{
                 )[1]
             )
 
-    # --------------------------------------------------------
-    # 文件不存在
-    # --------------------------------------------------------
+    # ========================================================
+    # 1. 当前文件不存在
+    # ========================================================
 
     if not current["exists"]:
-
         return (
             False,
             "安装文件尚未出现",
         )
 
-    # --------------------------------------------------------
-    # 没有安装前基线
-    # --------------------------------------------------------
+    # ========================================================
+    # 2. 没有安装前基线
+    # ========================================================
 
     if not baseline:
-
         return (
             True,
             "检测到安装文件",
@@ -2058,70 +2069,83 @@ else {{
         or {}
     )
 
-    # --------------------------------------------------------
-    # 原来不存在
-    # --------------------------------------------------------
+    # ========================================================
+    # 3. 安装前文件不存在，安装后出现
+    # ========================================================
 
     if not old.get(
         "exists",
         False,
     ):
-
         return (
             True,
             "检测到新安装文件",
         )
 
-    # --------------------------------------------------------
-    # 文件已经存在
-    # baseline只作为辅助信息
-    # --------------------------------------------------------
+    # ========================================================
+    # 4. 安装前文件存在
+    #
+    # 判断是否发生变化
+    # ========================================================
 
     if current["exists"]:
 
-        # 文件变化
+        # ----------------------------------------------------
+        # 4.1 文件大小发生变化
+        # ----------------------------------------------------
+
         if (
             old.get("size") is not None
             and current.get("size") is not None
-            and old.get("size")
-            != current.get("size")
+            and old.get("size") != current.get("size")
         ):
             return (
                 True,
                 "检测到安装文件大小变化",
             )
 
+        # ----------------------------------------------------
+        # 4.2 文件最后修改时间发生变化
+        # ----------------------------------------------------
 
         if (
             old.get("last_write")
             and current.get("last_write")
-            and old.get("last_write")
-            != current.get("last_write")
+            and old.get("last_write") != current.get("last_write")
         ):
             return (
                 True,
                 "检测到安装文件时间变化",
             )
 
-
-        # ===============================
-        # 关键修改
-        # ===============================
-        # 文件存在即可作为人工安装完成候选
+        # ----------------------------------------------------
+        # 4.3 文件没有变化
         #
-        # 后续 verify_install 再做最终验证
+        # 关键修改：
         #
+        # 不能再把“没有变化”直接判定为 False。
+        #
+        # 因为：
+        #   文件存在
+        #   +
+        #   文件本身就是配置的最终验证条件
+        #
+        # 已经说明目标状态满足。
+        # ----------------------------------------------------
 
         return (
             True,
-            "检测到目标软件文件存在",
+            "目标软件文件已经存在，当前最终验证条件已满足",
         )
+
+    # ========================================================
+    # 5. 兜底
+    # ========================================================
 
     return (
         False,
-        "安装文件原本已存在，当前未检测到文件变化",
+        "安装文件尚未出现",
     )
-
 
 # ============================================================
 # 自动检测安装条件
@@ -2133,31 +2157,49 @@ def check_install_condition(
     baseline=None,
 ):
     """
-    根据 verify_strategy 自动判断安装是否完成
-    验证策略：        
+    检查当前安装是否已经满足配置的最终验证条件。
+
+    用于：
+        wait_install_complete()
+
+    支持：
         none
         file
         driver
         process
         command
         multi
-        registry
+
+    注意：
+        本函数判断的是“当前最终状态是否满足安装条件”，
+        而不是判断“本次部署是否一定产生了变化”。
+
+        因此：
+            文件已经存在       -> 可以成功
+            驱动已经存在       -> ALREADY_PRESENT，可以成功
+            文件发生变化       -> 成功
+            驱动发生更新       -> 成功
     """
 
     strategy = resolve_install_strategy(
         package
     )
 
-    verify_type = strategy["verify"]
+    print(
+        "自动检测安装策略:",
+        strategy,
+    )
+
+    verify_type = (
+        strategy.get("verify")
+        or "none"
+    ).lower().strip()
 
     print(
-        "自动检测类型?",
+        "自动检测验证类型:",
         verify_type,
     )
-    if not verify_type or verify_type == "auto":
-        verify_type = package.verify_type or "none"
 
-    verify_type = verify_type.lower()
     # ========================================================
     # none
     # ========================================================
@@ -2165,8 +2207,8 @@ def check_install_condition(
     if verify_type == "none":
 
         return (
-            False,
-            "未配置自动检测条件",
+            True,
+            "未配置自动验证条件",
         )
 
     # ========================================================
@@ -2175,10 +2217,21 @@ def check_install_condition(
 
     if verify_type == "file":
 
-        return check_file_condition(
+        ok, message = check_file_condition(
             device,
             package,
             baseline,
+        )
+
+        print(
+            "文件自动检测结果:",
+            ok,
+            message,
+        )
+
+        return (
+            ok,
+            message,
         )
 
     # ========================================================
@@ -2194,18 +2247,14 @@ def check_install_condition(
         )
 
         print(
-            "驱动自动检测状态:",
+            "驱动自动检测结果:",
+            ok,
+            message,
             driver_status,
         )
 
-        if ok:
-            return (
-                True,
-                f"[{driver_status}] {message}",
-            )
-
         return (
-            False,
+            ok,
             f"[{driver_status}] {message}",
         )
 
@@ -2223,7 +2272,7 @@ def check_install_condition(
             )
 
         process_name = (
-            package.verify_process
+            package.verify_process.strip()
         )
 
         command = (
@@ -2239,6 +2288,11 @@ def check_install_condition(
             wait=True,
         )
 
+        print(
+            "自动进程检测结果:",
+            result,
+        )
+
         if not result.get(
             "transport_success",
             False,
@@ -2246,7 +2300,7 @@ def check_install_condition(
 
             return (
                 False,
-                "远程进程检测执行失败",
+                "远程进程验证执行失败",
             )
 
         output = (
@@ -2261,12 +2315,12 @@ def check_install_condition(
 
             return (
                 True,
-                "检测到目标进程",
+                "验证进程存在",
             )
 
         return (
             False,
-            "目标进程尚未出现",
+            "验证进程不存在",
         )
 
     # ========================================================
@@ -2290,6 +2344,11 @@ def check_install_condition(
             wait=True,
         )
 
+        print(
+            "自动命令检测结果:",
+            result,
+        )
+
         if not result.get(
             "transport_success",
             False,
@@ -2309,7 +2368,7 @@ def check_install_condition(
 
         return (
             False,
-            "自定义验证命令尚未通过",
+            "自定义验证命令执行失败",
         )
 
     # ========================================================
@@ -2320,25 +2379,26 @@ def check_install_condition(
 
         results = []
 
-        print("========================================")
-        print("开始执行multi 多条件自动检测")
-        print("========================================")
+        print(
+            "开始执行 multi 自动检测"
+        )
 
-        # ====================================================
-        # 1. 文件验证
-        # ====================================================
+        # ----------------------------------------------------
+        # 1. 文件
+        # ----------------------------------------------------
 
         if package.verify_file:
-
-            print(
-                "multi 执行文件验证:",
-                package.verify_file,
-            )
 
             ok, message = check_file_condition(
                 device,
                 package,
                 baseline,
+            )
+
+            print(
+                "multi 文件验证结果:",
+                ok,
+                message,
             )
 
             results.append(
@@ -2350,28 +2410,38 @@ def check_install_condition(
                 )
             )
 
-            print(
-                "multi 文件验证结果:",
-                ok,
-                message,
-            )
-
-        # ====================================================
-        # 2. 驱动验证
-        # ====================================================
+        # ----------------------------------------------------
+        # 2. 驱动
+        # ----------------------------------------------------
 
         if package.verify_driver:
-
-            print(
-                "multi 执行驱动验证:",
-                package.verify_driver,
-            )
 
             ok, message, driver_status = verify_driver_install(
                 device,
                 package,
                 baseline,
             )
+
+            print(
+                "multi 驱动验证结果:",
+                ok,
+                f"[{driver_status}]",
+                message,
+            )
+
+            # 注意：
+            #
+            # ALREADY_PRESENT 不再强制改成 False。
+            #
+            # verify_driver_install() 已经负责判断：
+            #
+            #   INSTALLED
+            #   UPDATED
+            #   ALREADY_PRESENT
+            #   NOT_FOUND
+            #
+            # 如果它返回 ok=True，
+            # 就应该保持 True。
 
             results.append(
                 (
@@ -2382,26 +2452,14 @@ def check_install_condition(
                 )
             )
 
-            print(
-                "multi 驱动验证结果:",
-                ok,
-                f"[{driver_status}]",
-                message,
-            )
-
-        # ====================================================
-        # 3. 进程验证
-        # ====================================================
+        # ----------------------------------------------------
+        # 3. 进程
+        # ----------------------------------------------------
 
         if package.verify_process:
 
             process_name = (
                 package.verify_process.strip()
-            )
-
-            print(
-                "multi 执行进程验证:",
-                process_name,
             )
 
             command = (
@@ -2423,9 +2481,8 @@ def check_install_condition(
             ):
 
                 ok = False
-
                 message = (
-                    "远程进程检测执行失败"
+                    "远程进程验证执行失败"
                 )
 
             else:
@@ -2441,18 +2498,22 @@ def check_install_condition(
                 if process_name.lower() in output.lower():
 
                     ok = True
-
                     message = (
-                        "检测到目标进程"
+                        "验证进程存在"
                     )
 
                 else:
 
                     ok = False
-
                     message = (
-                        "目标进程尚未出现"
+                        "验证进程不存在"
                     )
+
+            print(
+                "multi 进程验证结果:",
+                ok,
+                message,
+            )
 
             results.append(
                 (
@@ -2463,32 +2524,17 @@ def check_install_condition(
                 )
             )
 
-            print(
-                "multi 进程验证结果:",
-                ok,
-                message,
-            )
-
-        # ====================================================
-        # 4. command 验证
-        # ====================================================
+        # ----------------------------------------------------
+        # 4. 自定义命令
+        # ----------------------------------------------------
 
         if package.verify_command:
-
-            verify_command = (
-                package.verify_command.strip()
-            )
-
-            print(
-                "multi 执行命令验证:",
-                verify_command,
-            )
 
             result = execute_remote_command(
                 device.ip_address,
                 device.username,
                 device.password,
-                verify_command,
+                package.verify_command,
                 wait=True,
             )
 
@@ -2498,7 +2544,6 @@ def check_install_condition(
             ):
 
                 ok = False
-
                 message = (
                     "远程验证命令执行失败"
                 )
@@ -2508,7 +2553,6 @@ def check_install_condition(
             ) == 0:
 
                 ok = True
-
                 message = (
                     "自定义验证命令执行成功"
                 )
@@ -2516,10 +2560,15 @@ def check_install_condition(
             else:
 
                 ok = False
-
                 message = (
-                    "自定义验证命令未通过"
+                    "自定义验证命令执行失败"
                 )
+
+            print(
+                "multi 命令验证结果:",
+                ok,
+                message,
+            )
 
             results.append(
                 (
@@ -2530,15 +2579,9 @@ def check_install_condition(
                 )
             )
 
-            print(
-                "multi 命令验证结果:",
-                ok,
-                message,
-            )
-
-        # ====================================================
-        # 5. 检查是否配置了验证条件
-        # ====================================================
+        # ----------------------------------------------------
+        # 没有配置任何验证条件
+        # ----------------------------------------------------
 
         if not results:
 
@@ -2547,96 +2590,91 @@ def check_install_condition(
                 "multi 未配置任何验证条件",
             )
 
-        # ====================================================
-        # 6. 汇总结     
-        # # ====================================================
+        # ----------------------------------------------------
+        # 汇总
+        # ----------------------------------------------------
 
-        failed_results = []
+        failed = []
+        success = []
 
-        for name, ok, message,driver_status in results:
-           
+        for (
+            verify_name,
+            ok,
+            message,
+            driver_status,
+        ) in results:
+
             print(
                 "multi 验证结果:",
-                name,
+                verify_name,
                 ok,
                 message,
                 driver_status,
             )
 
-            if not ok:
+            if ok:
 
-                failed_results.append(
-                    (
-                        name,
-                        message,
+                if driver_status:
+
+                    success.append(
+                        f"{verify_name}: "
+                        f"[{driver_status}] "
+                        f"{message}"
                     )
-                )
 
-        # ====================================================
-        # 7. 全部通过
-        # ====================================================
+                else:
 
-        if not failed_results:
+                    success.append(
+                        f"{verify_name}: {message}"
+                    )
 
-            success_message = (
-                "多条件自动检测通过"
-                + ";".join(
-                    f"{name}: {message}"
-                    for name, ok, message, driver_status in results
-                )
-            )
+            else:
 
-            print("========================================")
-            print("multi 多条件自动检测成功")
-            print(success_message)
-            print("========================================")
+                if driver_status:
+
+                    failed.append(
+                        f"{verify_name}: "
+                        f"[{driver_status}] "
+                        f"{message}"
+                    )
+
+                else:
+
+                    failed.append(
+                        f"{verify_name}: {message}"
+                    )
+
+        # ----------------------------------------------------
+        # 全部成功
+        # ----------------------------------------------------
+
+        if not failed:
 
             return (
                 True,
-                success_message,
+                "多条件自动检测通过: "
+                + "; ".join(success),
             )
 
-        # ====================================================
-        # 8. 存在失败条件
-        # ====================================================
-
-        failed_message = (
-            "多条件自动检测未通过"
-            + ";".join(
-                f"{name}: {message} [{driver_status}]"
-                for name, message, driver_status in failed_results
-            )
-        )
-
-        print("========================================")
-        print("multi 多条件自动检测失败")
-        print(failed_message)
-        print("========================================")
+        # ----------------------------------------------------
+        # 存在失败条件
+        # ----------------------------------------------------
 
         return (
             False,
-            failed_message,
+            "多条件自动检测未通过: "
+            + "; ".join(failed),
         )
 
     # ========================================================
-    # registry
-    # ========================================================
-
-    if verify_type == "registry":
-
-        return (
-            False,
-            "注册表验证暂未实现",
-        )
-
-    # ========================================================
-    # unknown
+    # 未知验证类型
     # ========================================================
 
     return (
         False,
-        f"未知验证类型:{verify_type}",
+        f"未知验证类型: {verify_type}",
     )
+
 
 
 # ============================================================
@@ -3912,11 +3950,14 @@ def verify_install(
     # --------------------------------------------------------
 
     if verify_type == "driver":
-        return verify_driver_install(
+
+        ok, message, driver_status = verify_driver_install(
             device,
             package,
             baseline,
         )
+
+        return ok, message
 
     # --------------------------------------------------------
     # process
