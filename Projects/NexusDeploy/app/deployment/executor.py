@@ -659,9 +659,17 @@ def validate_package_config(package):
     """
 
     # =========================
-    # 1. 检查安装类型   
+    # 1. 检查安装类型
     # =========================
-    install_type = (package.install_type or "").strip().lower()
+
+    strategy = resolve_install_strategy(
+        package
+    )
+
+    install_type = (
+        strategy.get("install")
+        or ""
+    ).strip().lower()
 
     allowed_install_types = {
         "gui",
@@ -672,7 +680,7 @@ def validate_package_config(package):
     if install_type not in allowed_install_types:
         return (
             False,
-            f"未知安装类型: {package.install_type}",
+            f"未知安装类型: {install_type}",
         )
 
     # command 安装必须配置 install_command
@@ -680,13 +688,22 @@ def validate_package_config(package):
         if not (package.install_command or "").strip():
             return (
                 False,
-                "install_type=command，但未配�?install_command",
+                "install_strategy=command，但是未配置 install_command",
             )
 
     # =========================
-    # 2. 检查安装等待方�?    
+    # 2. 检查安装等待方式
     # =========================
-    wait_type = (package.install_wait_type or "").strip().lower()
+
+    strategy = resolve_install_strategy(
+        package
+    )
+
+    wait_type = (
+        strategy.get("wait")
+        or ""
+    ).strip().lower()
+
 
     allowed_wait_types = {
         "auto",
@@ -699,14 +716,15 @@ def validate_package_config(package):
     if wait_type not in allowed_wait_types:
         return (
             False,
-            f"未知安装等待方式: {package.install_wait_type}",
+            f"未知安装等待方式: {wait_type}",
         )
 
-    # process 等待方式必须配置进程�?    if wait_type == "process":
+    # process 等待方式必须配置进程�?    
+    if wait_type == "process":
         if not (package.install_process or "").strip():
             return (
                 False,
-                "install_wait_type=process，但未配�?install_process",
+                "wait_strategy=process，但是未配置 install_process",
             )
 
     # time 等待方式必须配置有效时间
@@ -714,7 +732,7 @@ def validate_package_config(package):
         if package.wait_time is None:
             return (
                 False,
-                "install_wait_type=time，但未配�?wait_time",
+                "wait_strategy=time，但未配置 wait_time",
             )
 
         try:
@@ -731,10 +749,9 @@ def validate_package_config(package):
                 "wait_time 不能小于 0",
             )
 
-    # =========================
-    # 3. 检查最终验证类型
-    # =========================
-    verify_type = (package.verify_type or "").strip().lower()
+   
+
+    verify_type = strategy["verify"]
 
     allowed_verify_types = {
         "none",
@@ -748,7 +765,7 @@ def validate_package_config(package):
     if verify_type not in allowed_verify_types:
         return (
             False,
-            f"未知验证类型: {package.verify_type}",
+            f"未知验证类型: {verify_type}",
         )
 
     # =========================
@@ -758,7 +775,7 @@ def validate_package_config(package):
         if not (package.verify_file or "").strip():
             return (
                 False,
-                "verify_type=file，但未配�?verify_file",
+                "verify_type=file，但未配置verify_file",
             )
 
     # =========================
@@ -768,7 +785,7 @@ def validate_package_config(package):
         if not (package.verify_driver or "").strip():
             return (
                 False,
-                "verify_type=driver，但未配�?verify_driver",
+                "verify_type=driver，但未配置verify_driver",
             )
 
     # =========================
@@ -778,7 +795,7 @@ def validate_package_config(package):
         if not (package.verify_process or "").strip():
             return (
                 False,
-                "verify_type=process，但未配�?verify_process",
+                "verify_type=process，但未配置verify_process",
             )
 
     # =========================
@@ -788,7 +805,7 @@ def validate_package_config(package):
         if not (package.verify_command or "").strip():
             return (
                 False,
-                "verify_type=command，但未配�?verify_command",
+                "verify_type=command，但未配置verify_command",
             )
 
     # =========================
@@ -1699,10 +1716,7 @@ def install_remote(
     install_type = strategy["install"]
     if install_type == "auto":
 
-        install_type = (
-            package.install_type
-            or "gui"
-        ).lower()
+        install_type = "gui"
     print(
     "安装模式:",
     install_type,
@@ -1950,7 +1964,14 @@ def check_file_condition(
         )
 
     verify_file = str(package.verify_file)
-
+    print(
+        "DEBUG verify_file_mode =",
+        getattr(
+            package,
+            "verify_file_mode",
+            None,
+        )
+    )
     escaped_path = verify_file.replace(
         "'",
         "''",
@@ -2059,15 +2080,47 @@ else {{
     # ========================================================
 
     if not baseline:
-        return (
-            True,
-            "检测到安装文件",
-        )
 
-    old = (
-        baseline.get("file")
-        or {}
-    )
+        mode = (
+            getattr(
+                package,
+                "verify_file_mode",
+                "exist",
+            )
+            or "exist"
+        ).lower()
+
+
+        if mode == "exist":
+
+            return (
+                True,
+                "文件存在，验证成功",
+            )
+
+
+        elif mode == "change":
+
+            return (
+                False,
+                "缺少安装前基线，无法判断文件变化",
+            )
+
+
+        elif mode == "new":
+
+            return (
+                False,
+                "缺少安装前基线，无法判断新文件",
+            )
+
+
+        else:
+
+            return (
+                True,
+                f"未知文件验证模式 {mode}，按存在验证",
+            )
 
     # ========================================================
     # 3. 安装前文件不存在，安装后出现
@@ -2118,24 +2171,76 @@ else {{
                 "检测到安装文件时间变化",
             )
 
-        # ----------------------------------------------------
+        # ========================================================
         # 4.3 文件没有变化
+        # ========================================================
+
+        mode = (
+            getattr(
+                package,
+                "verify_file_mode",
+                "exist",
+            )
+            or "exist"
+        ).lower()
+
+
+        # --------------------------------------------------------
+        # exist:
         #
-        # 关键修改：
+        # 只关心最终状态
         #
-        # 不能再把“没有变化”直接判定为 False。
+        # 文件存在即可
+        # --------------------------------------------------------
+
+        if mode == "exist":
+
+            return (
+                True,
+                "目标软件文件已经存在，最终验证条件满足",
+            )
+
+
+        # --------------------------------------------------------
+        # change:
         #
-        # 因为：
-        #   文件存在
-        #   +
-        #   文件本身就是配置的最终验证条件
+        # 要求安装过程导致文件变化
         #
-        # 已经说明目标状态满足。
-        # ----------------------------------------------------
+        # 文件大小和时间都没有变化
+        # 认为无法证明本次安装产生效果
+        # --------------------------------------------------------
+
+        if mode == "change":
+
+            return (
+                False,
+                "文件存在，但安装前后没有检测到变化",
+            )
+
+
+        # --------------------------------------------------------
+        # new:
+        #
+        # 要求安装产生新文件
+        #
+        # 但是文件安装前已经存在
+        # --------------------------------------------------------
+
+        if mode == "new":
+
+            return (
+                False,
+                "文件安装前已经存在，不满足新文件验证条件",
+            )
+
+
+        # --------------------------------------------------------
+        # 未知模式
+        # --------------------------------------------------------
 
         return (
             True,
-            "目标软件文件已经存在，当前最终验证条件已满足",
+            f"未知文件验证模式 {mode}，按 exist 处理",
         )
 
     # ========================================================
@@ -2722,21 +2827,19 @@ def wait_install_complete(
         strategy.get("install")
         or "auto"
     ).lower()
-    # GUI 安装属于人工交互安装。
-    # 无论数据库中的 wait_strategy 是否误配置为 auto，
-    # GUI 安装都必须进入人工等待流程。
+
+    # ========================================================
+    # GUI安装必须进入人工等待流程
+    # ========================================================
+
     if install_type == "gui":
+
         wait_type = "manual"
 
-    if install_type == "auto":
-        install_type = (
-            package.install_type
-            or "gui"
-        ).lower()
-
+    
     print("========================================")
     print("等待安装完成")
-    print("最终策�?=", strategy)
+    print("最终策略 =", strategy)
     print("等待类型 =", wait_type)
     print("安装类型 =", install_type)
     print("========================================")
@@ -2894,7 +2997,7 @@ def wait_install_complete(
 
                 return (
                     True,
-                    "GUI安装完成，进入最终验证"
+                    "GUI安装条件满足"
                 )
 
             # ====================================================
@@ -3428,7 +3531,7 @@ def wait_install_complete(
         # 理论上不会走到这里，因为上面已经 return 了       
         # ============================================================
 
-        return False, last_message
+    return False, last_message
 
     
 
@@ -3911,14 +4014,6 @@ def verify_install(
 
     verify_type = strategy["verify"]
 
-
-    if verify_type == "none":
-
-        verify_type = (
-            package.verify_type
-            or "none"
-        ).lower().strip()
-
     print(
         "最终验证类型:",
         verify_type,
@@ -4375,7 +4470,29 @@ def execute_task(task_id):
             db.commit()
 
             return False
-        
+        # ====================================================
+        # 获取安装策略
+        # ====================================================
+
+        strategy = resolve_install_strategy(
+            package
+        )
+
+        install_type = (
+            strategy.get("install")
+            or ""
+        ).strip().lower()
+
+
+        print(
+            "execute_task 安装策略:",
+            strategy
+        )
+
+        print(
+            "execute_task 安装类型:",
+            install_type
+        )
         # ====================================================
         # 部署配置校验
         #
@@ -4584,7 +4701,24 @@ def execute_task(task_id):
         )
 
         db.commit()
+        # ====================================================
+        # 获取最终安装策略
+        # ====================================================
 
+        strategy = resolve_install_strategy(
+            package
+        )
+
+        install_type = (
+            strategy.get("install")
+            or "gui"
+        ).lower()
+
+
+        print(
+            "execute_task安装类型:",
+            install_type
+        )
         success, result = install_remote(
             device,
             package,
@@ -4656,24 +4790,17 @@ def execute_task(task_id):
 
             return False
 
-
-        # ====================================================
-        # 安装程序已经启动
-        # ====================================================
-
         strategy = resolve_install_strategy(
             package
         )
 
-        install_type = strategy["install"]
-
-        if install_type == "auto":
-
-            install_type = (
-                package.install_type
-                or "gui"
-            ).lower()
-
+        install_type = (
+            strategy.get("install")
+            or "auto"
+        ).lower()
+        # ====================================================
+        # 安装程序已经启动
+        # ====================================================
         print(
             "当前实际安装模式:",
             install_type,

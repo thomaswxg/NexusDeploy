@@ -156,7 +156,10 @@ class Package(Base):
         String(500),
         default=""
     )
-
+    verify_file_mode = Column(
+        String,
+        default="exist",
+    )
 
     verify_type = Column(
         String,
