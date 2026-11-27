@@ -4,11 +4,21 @@ on:
   push:
     branches:
       - main
+    paths:
+      - "Projects/NexusDeploy/**"
   pull_request:
+    paths:
+      - "Projects/NexusDeploy/**"
+
+permissions:
+  contents: read
 
 jobs:
   test:
     runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: Projects/NexusDeploy
 
     steps:
       - name: Checkout
