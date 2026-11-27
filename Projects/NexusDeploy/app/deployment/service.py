@@ -206,6 +206,48 @@ def delete_task(task_id):
 
         db.close()
 
+
+def reset_tasks_for_retry(task_ids, include_interrupted=False):
+    """Move failed or cancelled tasks back to the pending queue."""
+
+    task_ids = [
+        int(task_id)
+        for task_id in task_ids
+    ]
+    if not task_ids:
+        return 0
+
+    retryable_statuses = ["failed", "cancelled"]
+    if include_interrupted:
+        retryable_statuses.extend(
+            ["uploading", "installing", "verifying"]
+        )
+
+    db = SessionLocal()
+    try:
+        tasks = (
+            db.query(DeploymentTask)
+            .filter(
+                DeploymentTask.id.in_(task_ids),
+                DeploymentTask.status.in_(retryable_statuses),
+            )
+            .all()
+        )
+        for task in tasks:
+            task.status = "pending"
+            task.progress = 0
+            task.current_step = "等待重新执行"
+            task.message = "用户请求重试"
+
+        db.commit()
+        return len(tasks)
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
 def update_task_progress(
         task_id,
         progress,

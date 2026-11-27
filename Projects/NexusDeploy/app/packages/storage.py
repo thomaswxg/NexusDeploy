@@ -2,13 +2,11 @@ import os
 import shutil
 
 from datetime import datetime
+from app.runtime_paths import package_dir
 
 
 # 软件包存储目录
-PACKAGE_DIR = os.path.join(
-    "uploads",
-    "packages"
-)
+PACKAGE_DIR = str(package_dir())
 
 
 

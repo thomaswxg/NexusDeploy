@@ -9,6 +9,7 @@ __pycache__/
 # Logs
 logs/
 *.log
+data/deployment_baselines/
 
 # Uploaded software packages
 uploads/
@@ -16,13 +17,22 @@ uploads/
 # Executable installers
 *.exe
 *.msi
+tools/*
+!tools/PsExec64.exe
+!tools/Eula.txt
+!tools/psversion.txt
 
 # Build files
 build/
 dist/
+installer/output/
+release/
 
 # Environment
 .env
+.pytest_cache/
+*.bak*
+*.py.bak*
 
 # VS Code
 .vscode/

@@ -5,18 +5,14 @@ import shlex
 import re
 from pathlib import Path
 
+from app.runtime_paths import psexec_path
+
 
 # ============================================================
 # PsExec 路径
 # ============================================================
 
-BASE_DIR = Path(__file__).resolve().parents[2]
-
-PSEXEC_PATH = os.path.join(
-    BASE_DIR,
-    "tools",
-    "PsExec64.exe"
-)
+PSEXEC_PATH = str(psexec_path())
 
 
 # ============================================================
@@ -279,25 +275,33 @@ def execute_remote_system_command(
 # 拼接命令，仅用于日志显示
 # ============================================================
 
+def masked_command_items(cmd):
+
+    safe_cmd = [
+        str(item)
+        for item in cmd
+    ]
+
+    for index, item in enumerate(safe_cmd[:-1]):
+
+        if item.lower() in ("-p", "-password"):
+
+            safe_cmd[index + 1] = "********"
+
+    return safe_cmd
+
+
 def format_command(cmd):
 
     try:
 
         return subprocess.list2cmdline(
-            [
-                str(x)
-                for x in cmd
-            ]
+            masked_command_items(cmd)
         )
 
     except Exception:
 
-        return " ".join(
-            [
-                str(x)
-                for x in cmd
-            ]
-        )
+        return " ".join(masked_command_items(cmd))
 
 
 # ============================================================
@@ -443,14 +447,17 @@ def execute_remote_command(
         )
 
 
+        timed_out = False
+
         try:
 
             stdout, stderr = process.communicate(
                 timeout=120
             )
 
-
         except subprocess.TimeoutExpired:
+
+            timed_out = True
 
             process.kill()
 
@@ -484,7 +491,15 @@ def execute_remote_command(
             +
             result.stderr
         )
+        if timed_out:
 
+            return {
+                "success": False,
+                "transport_success": False,
+                "exit_code": -1,
+                "message": "PsExec 本机进程执行超时，远程执行结果未知",
+                "output": output
+            }
         print("================")
         print(output)
         print("================")
@@ -711,18 +726,22 @@ catch {{
         )
 
 
+        timed_out = False
+
         try:
 
             stdout, stderr = process.communicate(
                 timeout=120
             )
 
-
         except subprocess.TimeoutExpired:
+
+            timed_out = True
 
             process.kill()
 
             stdout, stderr = process.communicate()
+
 
 
         class ProcessResult:
@@ -749,7 +768,15 @@ catch {{
             +
             result.stderr
         )
+        if timed_out:
 
+            return {
+                "success": False,
+                "transport_success": False,
+                "exit_code": -1,
+                "message": "PsExec PowerShell 执行超时，远程执行结果未知",
+                "output": output
+            }
         print("================")
         print(output)
         print("================")
@@ -804,11 +831,23 @@ catch {{
                 }
 
 
+            channel_ok = (
+                result.returncode == 0
+                or (
+                    "powershell.exe exited on" in output.lower()
+                    and "with error code 0" in output.lower()
+                )
+            )
+
             return {
                 "success": False,
-                "transport_success": False,
+                "transport_success": channel_ok,
                 "exit_code": result.returncode,
-                "message": "PowerShell没有返回结果",
+                "message": (
+                    "PowerShell通道已执行，但没有返回结果标记"
+                    if channel_ok
+                    else "PowerShell没有返回结果"
+                ),
                 "output": output
             }
             # 没有结果标记
@@ -953,7 +992,7 @@ def start_remote_program(
             "====== PsExec 参数明细 ======"
         )
 
-        for i, item in enumerate(cmd):
+        for i, item in enumerate(masked_command_items(cmd)):
 
             print(
                 i,
@@ -991,7 +1030,7 @@ def start_remote_program(
         #
         # PsExec 输出示例：
         #
-        # xxx.exe started on 192.168.116.128
+        # xxx.exe started on 192.0.2.10
         # with process ID 3928.
         #
         # 最终得到：
@@ -1068,19 +1107,22 @@ def start_remote_program(
 
     except subprocess.TimeoutExpired as e:
 
-        output = ""
+        output_parts = []
 
-        if e.stdout:
+        for part in (e.stdout, e.stderr):
 
-            output += str(
-                e.stdout
-            )
+            if not part:
+                continue
 
-        if e.stderr:
+            if isinstance(part, bytes):
+                part = part.decode(
+                    "utf-8",
+                    errors="replace"
+                )
 
-            output += str(
-                e.stderr
-            )
+            output_parts.append(str(part))
+
+        output = "\n".join(output_parts)
 
         return {
             "success": False,
@@ -1174,7 +1216,7 @@ def execute_remote_program(
             "====== PsExec 参数明细 ======"
         )
 
-        for i, item in enumerate(cmd):
+        for i, item in enumerate(masked_command_items(cmd)):
 
             print(
                 i,

@@ -6,6 +6,7 @@ from sqlalchemy import DateTime
 from datetime import datetime
 
 from app.database.db import Base
+from app.security.credentials import EncryptedString
 
 
 
@@ -55,9 +56,7 @@ class Device(Base):
 
 
     password = Column(
-
-        String(200)
-
+        EncryptedString()
     )
 
 

@@ -397,7 +397,7 @@ def parse_hostname(output):
 
 
         # PsExec输出:
-        # WIN-PJTAS8OR3V1Connecting to 192.168.116.128...
+        # HOSTNAMEConnecting to 192.0.2.10...
 
         if "Connecting to" in line:
 

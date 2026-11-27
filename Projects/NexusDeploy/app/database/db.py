@@ -2,8 +2,10 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm import declarative_base
 
+from app.runtime_paths import database_path
 
-DATABASE_URL = "sqlite:///nexusdeploy.db"
+
+DATABASE_URL = f"sqlite:///{database_path().as_posix()}"
 
 
 engine = create_engine(

@@ -5,8 +5,11 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QMessageBox,
     QListWidget,
-    QHBoxLayout
+    QListWidgetItem,
+    QHBoxLayout,
+    QFileDialog,
 )
+from PySide6.QtCore import Qt
 
 
 from app.devices.checker import check_device
@@ -18,6 +21,11 @@ from app.devices.service import (
     delete_device,
     update_device,
     update_device_status
+)
+from app.devices.importer import (
+    parse_device_file,
+    save_imported_devices,
+    write_device_template,
 )
 
 
@@ -68,6 +76,12 @@ class DevicePage(QWidget):
         self.username_input = QLineEdit()
 
         self.password_input = QLineEdit()
+        self.password_input.setEchoMode(
+            QLineEdit.Password
+        )
+        self.password_input.setPlaceholderText(
+            "每台设备可以使用不同密码"
+        )
 
         self.drive_input = QLineEdit()
 
@@ -150,6 +164,20 @@ class DevicePage(QWidget):
             self.check_device_connection
         )
 
+        import_btn = QPushButton(
+            "批量导入"
+        )
+        import_btn.clicked.connect(
+            self.import_devices
+        )
+
+        template_btn = QPushButton(
+            "下载导入模板"
+        )
+        template_btn.clicked.connect(
+            self.download_import_template
+        )
+
 
 
         button_layout = QHBoxLayout()
@@ -164,9 +192,18 @@ class DevicePage(QWidget):
         button_layout.addWidget(check_btn)
 
 
+        import_layout = QHBoxLayout()
+        import_layout.addWidget(import_btn)
+        import_layout.addWidget(template_btn)
+
+
 
         layout.addRow(
             button_layout
+        )
+
+        layout.addRow(
+            import_layout
         )
 
 
@@ -297,11 +334,14 @@ class DevicePage(QWidget):
 
 
 
-            self.device_list.addItem(
-
+            item = QListWidgetItem(
                 f"{icon} {d.hostname}  {d.ip_address}  [{text}]"
-
             )
+            item.setData(
+                Qt.UserRole,
+                d.id,
+            )
+            self.device_list.addItem(item)
 
 
 
@@ -316,47 +356,15 @@ class DevicePage(QWidget):
     ):
 
 
-        devices = get_devices()
+        device_id = item.data(Qt.UserRole)
 
 
 
-        for d in devices:
-
-
-            if d.status == "online":
-
-                icon = "🟢"
-
-                status_text = "在线"
-
-
-            elif d.status == "offline":
-
-                icon = "🔴"
-
-                status_text = "离线"
-
-
-            else:
-
-                icon = "⚪"
-
-                status_text = "未知"
+        for d in get_devices():
 
 
 
-            text = (
-
-                f"{icon} "
-                f"{d.hostname}  "
-                f"{d.ip_address}  "
-                f"[{status_text}]"
-
-            )
-
-
-
-            if text == item.text():
+            if d.id == device_id:
 
 
                 self.current_device_id = d.id
@@ -428,23 +436,23 @@ class DevicePage(QWidget):
 
 
 
-        devices = get_devices()
+        device_id = item.data(Qt.UserRole)
 
+        if device_id is None:
+            return
 
+        reply = QMessageBox.question(
+            self,
+            "确认删除",
+            f"确定删除设备 {item.text()} 吗？",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
 
-        for d in devices:
-
-
-            if d.ip_address in item.text():
-
-
-                delete_device(
-
-                    d.id
-
-                )
-
-                break
+        delete_device(device_id)
+        self.current_device_id = None
 
 
 
@@ -469,6 +477,101 @@ class DevicePage(QWidget):
 
 
 
+
+
+    def import_devices(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "选择设备清单",
+            "",
+            "设备清单 (*.csv *.tsv *.txt);;所有文件 (*.*)",
+        )
+        if not path:
+            return
+
+        try:
+            parsed = parse_device_file(
+                path,
+                default_username=self.username_input.text(),
+                default_password=self.password_input.text(),
+            )
+        except Exception as error:
+            QMessageBox.critical(self, "导入失败", str(error))
+            return
+
+        if not parsed.records:
+            details = "\n".join(parsed.errors[:12])
+            QMessageBox.warning(
+                self,
+                "没有可导入设备",
+                details or "设备清单中没有有效记录",
+            )
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "导入确认",
+            (
+                f"读取到 {len(parsed.records)} 台有效设备，"
+                f"跳过 {len(parsed.errors)} 条异常记录。\n\n"
+                "是否覆盖 IP 已存在的设备凭据和名称？"
+            ),
+            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
+            QMessageBox.No,
+        )
+        if reply == QMessageBox.Cancel:
+            return
+
+        try:
+            summary = save_imported_devices(
+                parsed.records,
+                update_existing=reply == QMessageBox.Yes,
+            )
+        except Exception as error:
+            QMessageBox.critical(self, "导入失败", str(error))
+            return
+
+        self.load_devices()
+
+        details = [
+            f"新增: {summary.created}",
+            f"更新: {summary.updated}",
+            f"跳过已有: {summary.skipped}",
+            f"文件异常: {len(parsed.errors)}",
+        ]
+        if parsed.errors:
+            details.append("")
+            details.extend(parsed.errors[:12])
+            if len(parsed.errors) > 12:
+                details.append(f"另有 {len(parsed.errors) - 12} 条异常未显示")
+
+        QMessageBox.information(self, "导入完成", "\n".join(details))
+
+
+    def download_import_template(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "保存设备导入模板",
+            "NexusDeploy_设备模板.csv",
+            "CSV 文件 (*.csv)",
+        )
+        if not path:
+            return
+
+        if not path.lower().endswith(".csv"):
+            path += ".csv"
+
+        try:
+            write_device_template(path)
+        except Exception as error:
+            QMessageBox.critical(self, "保存失败", str(error))
+            return
+
+        QMessageBox.information(
+            self,
+            "模板已保存",
+            f"请填写设备清单后使用“批量导入”。\n\n{path}",
+        )
 
 
     def update_device(self):

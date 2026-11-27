@@ -77,7 +77,7 @@ def _build_unc_path(ip, windows_path):
 
     转换为：
 
-        \\\\192.168.116.128\\C$\\Temp\\test.exe
+        \\\\192.0.2.10\\C$\\Temp\\test.exe
     """
 
     windows_path = os.path.normpath(windows_path)

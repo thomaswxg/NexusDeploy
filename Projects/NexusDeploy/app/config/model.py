@@ -4,6 +4,7 @@ from sqlalchemy import String
 from sqlalchemy import Text
 
 from app.database.db import Base
+from app.security.credentials import EncryptedString
 
 
 class DeployProfile(Base):
@@ -33,7 +34,7 @@ class DeployProfile(Base):
 
 
     password = Column(
-        String
+        EncryptedString()
     )
 
 

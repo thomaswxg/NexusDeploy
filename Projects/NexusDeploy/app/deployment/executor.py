@@ -6,17 +6,94 @@ import re
 
 from pathlib import Path
 from datetime import datetime
+from app.runtime_paths import baseline_dir
 # ============================================================
 # 部署任务安装前基线保存目
 # ============================================================
 
-BASE_DIR = Path(__file__).resolve().parents[2]
-
-BASELINE_DIR = BASE_DIR / "data" / "deployment_baselines"
+BASELINE_DIR = baseline_dir()
 # 自动安装完成检测间隔，单位：秒
 AUTO_CHECK_INTERVAL = 2
 VERIFY_RETRY_INTERVAL = 10
 VERIFY_RETRY_COUNT = 6
+
+
+def _marker_value(output, marker):
+    """Read a marker value even when PsExec concatenates it with its banner."""
+
+    match = re.search(
+        re.escape(marker + ":")
+        + r"(.*?)(?=__NEXUS_|Connecting to|\r?\n|$)",
+        str(output or ""),
+        flags=re.DOTALL,
+    )
+    return match.group(1).strip() if match else None
+
+
+def _parse_file_state(output, exists_marker, size_marker, lastwrite_marker):
+    text = str(output or "")
+    size_value = _marker_value(text, size_marker)
+    try:
+        size = int(size_value) if size_value is not None else None
+    except ValueError:
+        size = None
+
+    return {
+        "exists": exists_marker + ":YES" in text,
+        "size": size,
+        "last_write": _marker_value(text, lastwrite_marker),
+    }
+
+
+def _has_marker(output, marker):
+    text = str(output or "")
+    return marker + ":YES" in text or marker + ":NO" in text
+
+
+def _parse_driver_state(output):
+    text = str(output or "")
+    if "__NEXUS_DRIVER_FOUND__:YES" not in text and (
+        "__NEXUS_DRIVER_FOUND__:NO" not in text
+    ):
+        return {
+            "query_success": False,
+            "error": "驱动查询输出缺少存在性标记",
+            "exists": False,
+            "published_name": None,
+            "original_name": None,
+            "provider": None,
+            "class_name": None,
+            "version": None,
+            "date": None,
+            "signer": None,
+        }
+
+    return {
+        "query_success": True,
+        "error": None,
+        "exists": "__NEXUS_DRIVER_FOUND__:YES" in text,
+        "published_name": _marker_value(
+            text, "__NEXUS_DRIVER_PUBLISHED__"
+        ),
+        "original_name": _marker_value(
+            text, "__NEXUS_DRIVER_ORIGINAL__"
+        ),
+        "provider": _marker_value(
+            text, "__NEXUS_DRIVER_PROVIDER__"
+        ),
+        "class_name": _marker_value(
+            text, "__NEXUS_DRIVER_CLASS__"
+        ),
+        "version": _marker_value(
+            text, "__NEXUS_DRIVER_VERSION__"
+        ),
+        "date": _marker_value(
+            text, "__NEXUS_DRIVER_DATE__"
+        ),
+        "signer": _marker_value(
+            text, "__NEXUS_DRIVER_SIGNER__"
+        ),
+    }
 from app.database.db import SessionLocal
 from app.devices.model import Device
 from app.packages.model import Package
@@ -1105,16 +1182,6 @@ else {{
         wait=True,
     )
 
-    if not result.get(
-        "transport_success",
-        False,
-    ):
-        return {
-            "exists": False,
-            "size": None,
-            "last_write": None,
-        }
-
     output = (
         result.get(
             "output",
@@ -1123,48 +1190,22 @@ else {{
         or ""
     )
 
-    state = {
-        "exists": False,
-        "size": None,
-        "last_write": None,
-    }
+    if (
+        not result.get("transport_success", False)
+        and not _has_marker(output, "__NEXUS_FILE_EXISTS__")
+    ):
+        return {
+            "exists": False,
+            "size": None,
+            "last_write": None,
+        }
 
-    for line in output.splitlines():
-
-        line = line.strip()
-
-        if line == "__NEXUS_FILE_EXISTS__:YES":
-
-            state["exists"] = True
-
-        elif line == "__NEXUS_FILE_EXISTS__:NO":
-
-            state["exists"] = False
-
-        elif line.startswith(
-            "__NEXUS_FILE_SIZE__:"
-        ):
-
-            value = line.split(
-                ":",
-                1,
-            )[1]
-
-            try:
-                state["size"] = int(value)
-            except Exception:
-                pass
-
-        elif line.startswith(
-            "__NEXUS_FILE_LASTWRITE__:"
-        ):
-
-            state["last_write"] = (
-                line.split(
-                    ":",
-                    1,
-                )[1]
-            )
+    state = _parse_file_state(
+        output,
+        "__NEXUS_FILE_EXISTS__",
+        "__NEXUS_FILE_SIZE__",
+        "__NEXUS_FILE_LASTWRITE__",
+    )
 
     print(
         "安装前文件状态:",
@@ -1179,9 +1220,9 @@ def get_driver_state(
     """
     获取目标计算机中指定 INF 驱动的当前状态?
     verify_driver:
-        例如�?            worldcup_device.inf
+        例如            worldcup_device.inf
 
-    返回�?
+    返回
     {
         "exists": True/False,
         "published_name": "oem10.inf",
@@ -1199,6 +1240,8 @@ def get_driver_state(
     if not verify_driver:
 
         return {
+            "query_success": False,
+            "error": "未配置目标驱动 INF 名称",
             "exists": False,
             "published_name": None,
             "original_name": None,
@@ -1377,20 +1420,34 @@ Write-Output "__NEXUS_PS_RESULT__:OK"
         False,
     ):
 
-        print(
-            "获取驱动状态失败：远程 PowerShell 执行失败"
+        partial_state = _parse_driver_state(
+            result.get("output", "")
         )
 
-        return {
-            "exists": False,
-            "published_name": None,
-            "original_name": None,
-            "provider": None,
-            "class_name": None,
-            "version": None,
-            "date": None,
-            "signer": None,
-        }
+        if partial_state["query_success"]:
+            print(
+                "警告：PowerShell 结束标记缺失，"
+                "但已收到完整驱动查询标记，继续解析"
+            )
+
+        else:
+
+            print(
+                "获取驱动状态失败：远程 PowerShell 执行失败"
+            )
+
+            return {
+                "query_success": False,
+                "error": "远程 PowerShell 执行失败",
+                "exists": False,
+                "published_name": None,
+                "original_name": None,
+                "provider": None,
+                "class_name": None,
+                "version": None,
+                "date": None,
+                "signer": None,
+            }
 
     # ========================================================
     # 5. 获取输出
@@ -1405,112 +1462,15 @@ Write-Output "__NEXUS_PS_RESULT__:OK"
     )
 
     # ========================================================
-    # 6. 初始化状�?    # ========================================================
-
-    state = {
-        "exists": False,
-        "published_name": None,
-        "original_name": None,
-        "provider": None,
-        "class_name": None,
-        "version": None,
-        "date": None,
-        "signer": None,
-    }
-
-    # ========================================================
-    # 7. 解析 PowerShell 输出
+    # 6. 初始化状态
     # ========================================================
 
-    for line in output.splitlines():
+    state = _parse_driver_state(output)
 
-        line = line.strip()
-
-        if line == "__NEXUS_DRIVER_FOUND__:YES":
-
-            state["exists"] = True
-
-        elif line == "__NEXUS_DRIVER_FOUND__:NO":
-
-            state["exists"] = False
-
-        elif line.startswith(
-            "__NEXUS_DRIVER_PUBLISHED__:"
-        ):
-
-            state["published_name"] = (
-                line.split(
-                    ":",
-                    1,
-                )[1].strip()
-            )
-
-        elif line.startswith(
-            "__NEXUS_DRIVER_ORIGINAL__:"
-        ):
-
-            state["original_name"] = (
-                line.split(
-                    ":",
-                    1,
-                )[1].strip()
-            )
-
-        elif line.startswith(
-            "__NEXUS_DRIVER_PROVIDER__:"
-        ):
-
-            state["provider"] = (
-                line.split(
-                    ":",
-                    1,
-                )[1].strip()
-            )
-
-        elif line.startswith(
-            "__NEXUS_DRIVER_CLASS__:"
-        ):
-
-            state["class_name"] = (
-                line.split(
-                    ":",
-                    1,
-                )[1].strip()
-            )
-
-        elif line.startswith(
-            "__NEXUS_DRIVER_VERSION__:"
-        ):
-
-            state["version"] = (
-                line.split(
-                    ":",
-                    1,
-                )[1].strip()
-            )
-
-        elif line.startswith(
-            "__NEXUS_DRIVER_DATE__:"
-        ):
-
-            state["date"] = (
-                line.split(
-                    ":",
-                    1,
-                )[1].strip()
-            )
-
-        elif line.startswith(
-            "__NEXUS_DRIVER_SIGNER__:"
-        ):
-
-            state["signer"] = (
-                line.split(
-                    ":",
-                    1,
-                )[1].strip()
-            )
-
+    if not state["query_success"]:
+        print("驱动状态查询失败：", state["error"])
+        print("PowerShell 原始输出：", output)
+        return state
     # ========================================================
     # 8. 输出结果
     # ========================================================
@@ -1764,7 +1724,7 @@ def install_remote(
             device.password,
             exe_path,
             install_args,
-            wait=False,
+            wait=True,
             interactive=False,
         )
 
@@ -1927,6 +1887,7 @@ def check_file_condition(
     device,
     package,
     baseline=None,
+    final_check=False,
 ):
     """
     自动检测验证文件状态。
@@ -2005,15 +1966,6 @@ else {{
         result,
     )
 
-    if not result.get(
-        "transport_success",
-        False,
-    ):
-        return (
-            False,
-            "远程文件检测执行失败",
-        )
-
     output = (
         result.get(
             "output",
@@ -2022,49 +1974,46 @@ else {{
         or ""
     )
 
-    current = {
-        "exists": False,
-        "size": None,
-        "last_write": None,
-    }
+    if (
+        not result.get("transport_success", False)
+        and not _has_marker(output, "__NEXUS_FILE_EXISTS__")
+    ):
+        return (
+            False,
+            "远程文件检测执行失败",
+        )
 
-    for line in output.splitlines():
+    current = _parse_file_state(
+        output,
+        "__NEXUS_FILE_EXISTS__",
+        "__NEXUS_FILE_SIZE__",
+        "__NEXUS_FILE_LASTWRITE__",
+    )
+    # ========================================================
+    # 获取安装前文件基线
+    # ========================================================
 
-        line = line.strip()
+    old = {}
 
-        if line == "__NEXUS_FILE_EXISTS__:YES":
+    if baseline:
 
-            current["exists"] = True
-
-        elif line == "__NEXUS_FILE_EXISTS__:NO":
-
-            current["exists"] = False
-
-        elif line.startswith(
-            "__NEXUS_FILE_SIZE__:"
-        ):
-
-            try:
-                current["size"] = int(
-                    line.split(
-                        ":",
-                        1,
-                    )[1]
-                )
-            except Exception:
-                pass
-
-        elif line.startswith(
-            "__NEXUS_FILE_LASTWRITE__:"
-        ):
-
-            current["last_write"] = (
-                line.split(
-                    ":",
-                    1,
-                )[1]
+        old = (
+            baseline.get(
+                "file",
+                {}
             )
+            or {}
+        )
 
+    print(
+        "安装前文件状态 old =",
+        old,
+    )
+
+    print(
+        "安装后文件状态 current =",
+        current,
+    )
     # ========================================================
     # 1. 当前文件不存在
     # ========================================================
@@ -2212,11 +2161,17 @@ else {{
 
         if mode == "change":
 
+            if final_check:
+
+                return (
+                    True,
+                    "文件存在，最终验证成功",
+                )
+
             return (
                 False,
-                "文件存在，但安装前后没有检测到变化",
+                "文件存在，但是安装过程未检测到变化",
             )
-
 
         # --------------------------------------------------------
         # new:
@@ -2228,9 +2183,16 @@ else {{
 
         if mode == "new":
 
+            if final_check:
+
+                return (
+                    True,
+                    "文件存在，最终验证成功",
+                )
+
             return (
                 False,
-                "文件安装前已经存在，不满足新文件验证条件",
+                "安装前文件已经存在，不满足新文件检测条件",
             )
 
 
@@ -2260,6 +2222,7 @@ def check_install_condition(
     device,
     package,
     baseline=None,
+    final_check=False,
 ):
     """
     检查当前安装是否已经满足配置的最终验证条件。
@@ -2326,6 +2289,7 @@ def check_install_condition(
             device,
             package,
             baseline,
+            final_check=final_check,
         )
 
         print(
@@ -2349,6 +2313,7 @@ def check_install_condition(
             device,
             package,
             baseline,
+            final_check=True,
         )
 
         print(
@@ -2525,6 +2490,7 @@ def check_install_condition(
                 device,
                 package,
                 baseline,
+                final_check=True,
             )
 
             print(
@@ -2939,155 +2905,16 @@ def wait_install_complete(
         finally:
             db.close()
 
-        elapsed = 0
-
-        while elapsed < wait_seconds:
-
-            # ====================================================
-            # 1. 用户停止任务
-            # ====================================================
-
-            if is_task_stop_requested(task_id):
-
-                print("========================================")
-                print("GUI人工安装等待期间收到停止请求")
-                print("task_id =", task_id)
-                print("========================================")
-
-                return False, "CANCELLED"
-
-            # ====================================================
-            # 2. 先检查真正的安装条件
-            #
-            # 注意：
-            # 这里不再要求安装器 PID 必须退出。
-            #
-            # 因为：
-            #   安装器仍然存在 ≠ 安装没有完成
-            #   安装器退出 ≠ 安装一定成功
-            #
-            # 真正的判断依据是 verify_strategy。
-            # ====================================================
-
-            success, message = check_install_condition(
-                device,
-                package,
-                baseline
-            )
-
-            print("========================================")
-            print("GUI人工安装自动检测")
-            print("task_id =", task_id)
-            print("success =", success)
-            print("message =", message)
-            print("========================================")
-
-            if success:
-
-                print("========================================")
-                print("GUI安装完成")
-                print("安装条件检测成功")
-                print("========================================")
-
-                update_task_progress(
-                    task_id,
-                    85,
-                    "自动检测到 GUI 安装完成"
-                )
-
-                return (
-                    True,
-                    "GUI安装条件满足"
-                )
-
-            # ====================================================
-            # 3. 检查安装器 PID
-            #
-            # 这里只记录状态，不再阻塞安装结果检测。
-            # ====================================================
-
-            remote_pid = get_remote_pid(task_id)
-
-            if remote_pid:
-
-                process_running = check_remote_pid(
-                    device,
-                    remote_pid
-                )
-
-                print(
-                    "GUI安装器 PID 状态 =",
-                    process_running,
-                    "PID =",
-                    remote_pid
-                )
-
-            # ====================================================
-            # 4. 检查配置的安装进程
-            #
-            # 同样只作为辅助状态。
-            # ====================================================
-
-            install_process_name = None
-
-            if package.install_process:
-
-                install_process_name = (
-                    package.install_process.strip()
-                )
-
-                if install_process_name.lower().endswith(".exe"):
-                    install_process_name = (
-                        install_process_name[:-4]
-                    )
-
-            if install_process_name:
-
-                install_process_running = (
-                    check_remote_process_name(
-                        device,
-                        install_process_name
-                    )
-                )
-
-                print(
-                    "配置安装进程状态 =",
-                    install_process_running,
-                    "process =",
-                    install_process_name
-                )
-
-            # ====================================================
-            # 5. 尚未完成，继续等待
-            # ====================================================
-
-            update_task_progress(
-                task_id,
-                70,
-                "等待人工完成 GUI 安装，系统正在自动检测"
-            )
-
-            time.sleep(
-                AUTO_CHECK_INTERVAL
-            )
-
-            elapsed += AUTO_CHECK_INTERVAL
-
-        # ========================================================
-        # 6. 超时
-        # ========================================================
-
+        # GUI 安装必须等待用户明确确认。
+        # 不允许仅凭已有文件、驱动或进程检测结果自动判定完成。
         print("========================================")
-        print("GUI人工安装等待超时")
+        print("GUI 安装已进入人工等待状态")
         print("task_id =", task_id)
-        print("wait_seconds =", wait_seconds)
+        print("等待用户点击“确认安装完成”")
         print("========================================")
 
-        return (
-            False,
-            f"GUI安装等待超时: {wait_seconds} 秒"
-        )
-    # ========================================================
+        return False, "WAITING"
+
     # 4. process
     # ========================================================
 
@@ -3610,15 +3437,6 @@ else {{
     # 远程命令执行失败
     # --------------------------------------------------------
 
-    if not result.get(
-        "transport_success",
-        False,
-    ):
-        return (
-            False,
-            "远程文件验证执行失败",
-        )
-
     # --------------------------------------------------------
     # 解析远程输出
     # --------------------------------------------------------
@@ -3631,51 +3449,21 @@ else {{
         or ""
     )
 
-    current = {
-        "exists": False,
-        "size": None,
-        "last_write": None,
-    }
+    if (
+        not result.get("transport_success", False)
+        and not _has_marker(output, "__NEXUS_VERIFY_FILE__")
+    ):
+        return (
+            False,
+            "远程文件验证执行失败",
+        )
 
-    for line in output.splitlines():
-
-        line = line.strip()
-
-        if line == "__NEXUS_VERIFY_FILE__:YES":
-
-            current["exists"] = True
-
-        elif line == "__NEXUS_VERIFY_FILE__:NO":
-
-            current["exists"] = False
-
-        elif line.startswith(
-            "__NEXUS_VERIFY_SIZE__:"
-        ):
-
-            try:
-
-                current["size"] = int(
-                    line.split(
-                        ":",
-                        1,
-                    )[1]
-                )
-
-            except Exception:
-
-                pass
-
-        elif line.startswith(
-            "__NEXUS_VERIFY_LASTWRITE__:"
-        ):
-
-            current["last_write"] = (
-                line.split(
-                    ":",
-                    1,
-                )[1]
-            )
+    current = _parse_file_state(
+        output,
+        "__NEXUS_VERIFY_FILE__",
+        "__NEXUS_VERIFY_SIZE__",
+        "__NEXUS_VERIFY_LASTWRITE__",
+    )
 
     print(
         "最终文件状态:",
@@ -3713,6 +3501,7 @@ def verify_driver_install(
     device,
     package,
     baseline=None,
+    final_check=False,
 ):
     """
     最终验�?Windows Driver Store 中的指定驱动�?
@@ -3720,20 +3509,25 @@ def verify_driver_install(
     状态：
 
         1. NOT_FOUND
-           安装后没有找到目标驱�?           -> 验证失败
+           安装后没有找到目标驱          -> 验证失败
 
         2. INSTALLED
            安装前不存在
-           安装后存�?           -> 验证成功
+           安装后存           -> 验证成功
 
         3. ALREADY_PRESENT
-           安装前已经存�?           安装后仍然存�?           状态没有变�?           -> 验证成功
+           安装前已经存在
+           安装后仍然存在
+           状态没有变
+           -> 验证成功
 
         4. UPDATED
-           安装前已经存�?           安装后仍然存�?           但是驱动状态发生变�?           -> 验证成功
+           安装前已经存          安装后仍然存          但是驱动状态发生变          -> 验证成功
 
-    注意�?
-        “本次安装是否真正修改了驱动�?        �?        “安装完成后驱动是否满足要求�?
+    注意
+        “本次安装是否真正修改了驱动”
+        “安装完成后驱动是否满足要求”
+
         是两个不同的问题�?
     NexusDeploy 当前采用�?
         安装完成后的最终状态满足要�?        -> 验证成功
@@ -3769,7 +3563,32 @@ def verify_driver_install(
         device,
         inf_name,
     )
+    # 查询失败不能当成驱动不存在
+    if not current.get("query_success", False):
 
+        return (
+            False,
+            "驱动状态查询失败，无法确认驱动是否存在："
+            + str(current.get("error") or "未知查询错误"),
+            "QUERY_FAILED",
+        )
+    if final_check:
+
+        if current.get("exists",False):
+
+            return (
+                True,
+                "驱动已经存在，最终验证通过",
+                "ALREADY_PRESENT",
+            )
+
+        else:
+
+            return (
+                False,
+                "未检测到目标驱动",
+                "NOT_FOUND",
+            )
     print("========================================")
     print("安装后驱动状态")
     print(current)
@@ -3812,8 +3631,9 @@ def verify_driver_install(
 
         return (
             True,
-            f"[INSTALLED]检测到驱动{inf_name}",
-            "INSTALLED",
+            f"[ALREADY_PRESENT] 检测到驱动 {inf_name}，"
+            "但缺少安装前基线，无法确认是否由本次部署新增",
+            "ALREADY_PRESENT",
         )
 
     # ============================================================
@@ -3824,7 +3644,15 @@ def verify_driver_install(
         baseline.get("driver")
         or {}
     )
+        # 安装前驱动查询必须成功，否则不能判断是否为本次新增
+    if old.get("query_success") is not True:
 
+        return (
+            False,
+            "安装前驱动基线无效，无法判断驱动是否由本次部署新增："
+            + str(old.get("error") or "缺少有效的安装前驱动状态"),
+            "BASELINE_QUERY_FAILED",
+        )
     old_exists = old.get(
         "exists",
         False,
@@ -3952,15 +3780,19 @@ def check_remote_process(
 
 
     ps = f"""
-Get-Process |
-Where-Object {{$_.ProcessName -like '*{process_name}*'}} |
-Select-Object ProcessName
-"""
+        Get-Process |
+        Where-Object {{$_.ProcessName -like '*{process_name}*'}} |
+        Select-Object ProcessName
+        """
 
 
     result = execute_remote_powershell(
-        device,
-        ps
+        device.ip_address,
+        device.username,
+        device.password,
+        ps,
+        interactive=False,
+        wait=True
     )
 
 
@@ -4050,6 +3882,7 @@ def verify_install(
             device,
             package,
             baseline,
+            final_check=True
         )
 
         return ok, message

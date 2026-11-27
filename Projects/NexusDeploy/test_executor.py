@@ -1,3 +1,12 @@
+import os
+import unittest
+
+if os.environ.get("NEXUS_RUN_LIVE_TESTS") != "1":
+    if __name__ == "__main__":
+        print("跳过真实部署测试；如确需运行请设置 NEXUS_RUN_LIVE_TESTS=1")
+        raise SystemExit(0)
+    raise unittest.SkipTest("真实部署测试默认禁用")
+
 from app.database.db import SessionLocal
 
 from app.devices.model import Device
@@ -17,7 +26,8 @@ try:
     device = (
         db.query(Device)
         .filter(
-            Device.ip_address == "192.168.116.128"
+            Device.ip_address
+            == os.environ["NEXUS_TEST_DEVICE_IP"]
         )
         .first()
     )
@@ -32,7 +42,13 @@ try:
     package = (
         db.query(Package)
         .filter(
-            Package.id == 1
+            Package.id
+            == int(
+                os.environ.get(
+                    "NEXUS_TEST_PACKAGE_ID",
+                    "1"
+                )
+            )
         )
         .first()
     )

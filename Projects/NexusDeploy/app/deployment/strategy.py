@@ -182,6 +182,32 @@ def resolve_install_strategy(package):
         .lower()
     )
 
+    # auto 模式继承旧安装类型字段。这样旧数据中的
+    # install_strategy=auto + install_type=silent/gui/command
+    # 可以继续按原意执行，而不是在配置校验阶段失败。
+    if install_strategy == "auto":
+
+        legacy_install_type = str(
+            getattr(
+                package,
+                "install_type",
+                "",
+            )
+            or ""
+        ).strip().lower()
+
+        if legacy_install_type in {
+            "gui",
+            "silent",
+            "command",
+        }:
+
+            install_strategy = legacy_install_type
+
+        else:
+
+            install_strategy = "gui"
+
     # ========================================================
     # 5. 允许的安装方式
     # ========================================================
